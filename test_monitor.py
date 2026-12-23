@@ -54,6 +54,26 @@ class TestSnapshots(unittest.TestCase):
         core.scan(self.root, exclude="圖片")
         self.assertIsNone(core.baselines(self.history(), self.history()[0])[1])
 
+    def test_large_and_long(self):
+        sub = self.root
+        for i in range(6):
+            sub = sub / ("data" * 11)
+            os.mkdir(core.extended(str(sub)))
+        core.scan(self.root)
+        name = core.extended(str(sub / "big.bin"))
+        try:
+            with open(name, "wb") as f:
+                f.truncate(104857600)
+            core.scan(self.root)
+            now, old = self.history()
+            self.assertEqual(list(core.report(self.db,now,old,4))[0][2],104857600)
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
+            while sub != self.root:
+                os.rmdir(core.extended(str(sub)))
+                sub = sub.parent
+
     def test_partial(self):
         (self.root / "private").mkdir()
         core.scan(self.root)

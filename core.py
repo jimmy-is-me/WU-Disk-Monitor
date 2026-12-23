@@ -25,6 +25,9 @@ class Cancelled(Exception):
 
 
 def normalize(path):
+    path = os.fspath(path)
+    if not path:
+        raise ValueError("請指定掃描範圍")
     if WIN and (not os.path.splitdrive(path)[0] or path.startswith(("\\\\?", "\\\\."))
                 or (not path.startswith("\\\\") and path[2:3] not in ("\\", "/"))):
         raise ValueError("請指定完整磁碟路徑或 UNC 共用資料夾")
@@ -130,7 +133,7 @@ def scan(root, exclude="", delay=0, days=90, stop=None, progress=lambda n: None)
                     continue
                 stack.append((rel, True))
                 try:
-                    with os.scandir(os.path.join(base, rel)) as entries:
+                    with os.scandir(os.path.join(base, rel) if rel else base) as entries:
                         for entry in entries:
                             count += 1
                             if stop.is_set():

@@ -186,6 +186,8 @@ class Window:
             self.win.destroy()
 
     def browse(self):
+        if self.busy:
+            return
         path = filedialog.askdirectory()
         if path:
             self.path.set(path)
@@ -219,6 +221,8 @@ class Window:
     def work(self, action, callback):
         if self.busy:
             return
+        for control in (self.mode, self.combo, self.compare, self.path, self.query):
+            control.state(["disabled"])
         self.busy = True
         self.stop.clear()
         self.status.config(text="背景處理中…")
@@ -239,6 +243,8 @@ class Window:
                 self.status.config(text=f"已查看 {result:,} 筆")
                 continue
             self.busy = False
+            for control in (self.mode, self.combo, self.compare, self.path, self.query):
+                control.state(["!disabled"])
             if cb:
                 cb(result)
             else:
@@ -262,7 +268,11 @@ class Window:
     def history(self):
         if self.busy:
             return
-        root = core.normalize(self.path.get()) if self.path.get() else ""
+        try:
+            root = core.normalize(self.path.get()) if self.path.get() else ""
+        except ValueError as exc:
+            self.status.config(text=str(exc))
+            return
         self.runs = list(self.db.execute("SELECT * FROM runs WHERE root=? ORDER BY stamp DESC", (root,)))
         self.visible = [r for r in self.runs if stamp(r).startswith(self.date.get().strip())]
         self.combo.configure(values=[f'{stamp(r)}  {r["status"]}  #{r["id"]}' for r in self.visible])
@@ -347,6 +357,8 @@ class Window:
         self.work(fetch, display)
 
     def order(self, i):
+        if self.busy:
+            return
         self.desc = not self.desc if i == self.sort else True
         self.sort = i
         self.refresh()
