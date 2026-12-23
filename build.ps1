@@ -29,5 +29,5 @@ if ($LASTEXITCODE) { throw "Daily snapshot mismatch" }
 } finally {
     $env:LOCALAPPDATA = $oldLocal
 }
-Compress-Archive -Path $dir -DestinationPath dist\WU-Disk-Monitor-1.1.0-win64.zip -Force
+Compress-Archive -Path $dir -DestinationPath dist\WU-Disk-Monitor-1.2.0-win64.zip -Force
 Get-FileHash dist\*.zip

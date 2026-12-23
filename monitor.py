@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 import alerts
+import appearance
 import core
 import dashboard
 import webbrowser
@@ -18,8 +19,6 @@ import webbrowser
 PREFS = core.HOME / "preferences.json"
 CONFIG = core.HOME / "daily.json"
 TASK = "WU Disk Monitor Daily"
-BLUE = "#006ec9"
-INK = "#18334a"
 
 
 def amount(n):
@@ -74,17 +73,11 @@ def schedule(settings, hour):
 class Window:
     def __init__(self, win):
         self.win = win
-        win.title("WU Disk Monitor  |  硬碟空間成長監控   v1.1.0")
+        win.title("WU Disk Monitor  |  硬碟空間成長監控   v1.2.0")
         win.geometry("1210x790")
         win.minsize(1050, 700)
-        win.configure(bg="white")
-        style = ttk.Style()
-        style.theme_use("clam")
-        style.configure(".", font=("Microsoft JhengHei UI", 10), background="white", foreground=INK)
-        style.configure("Treeview", rowheight=27, fieldbackground="white")
-        style.configure("Treeview.Heading", background="#eaf3fb")
-        style.configure("Accent.TButton", background=BLUE, foreground="white")
-        style.map("Accent.TButton", background=[("active", "#075390")])
+        self.style = ttk.Style(win)
+        self.style.theme_use("clam")
         self.db = core.connect()
         self.queue = queue.Queue()
         self.stop = threading.Event()
@@ -104,6 +97,11 @@ class Window:
             prefs = {}
         if not isinstance(prefs, dict):
             prefs = {}
+        theme = prefs.get("appearance")
+        self.theme = theme if theme in ("light", "dark") else "light"
+        self.palette = appearance.PALETTES[self.theme]
+        appearance.apply(self.style, self.palette)
+        self.win.configure(bg=self.palette.background)
         self.unit = tk.StringVar(value=prefs.get("unit") if prefs.get("unit") in dashboard.UNITS else "MB")
         self.system = tk.BooleanVar(value=prefs.get("system", True))
         self.notify = tk.BooleanVar(value=prefs.get("notify", False))
@@ -140,10 +138,16 @@ class Window:
             win.iconphoto(True, self.logo)
         if core.WIN and (assets / "wu.ico").exists():
             win.iconbitmap(default=str(assets / "wu.ico"))
-        ttk.Label(bar, text="WU Disk Monitor   硬碟空間成長監控",
-                  font=("Microsoft JhengHei UI", 16, "bold")).pack(side="left")
+        identity = ttk.Frame(bar)
+        identity.pack(side="left")
+        ttk.Label(identity, text="WU Disk Monitor",
+                  font=("Segoe UI", 21, "bold")).pack(anchor="w")
+        ttk.Label(identity, text="硬碟空間成長監控", style="Status.TLabel").pack(anchor="w")
         ttk.Button(bar, text="Powered by WUMETAX",
                    command=lambda: webbrowser.open("https://wumetax.com/")).pack(side="right")
+        self.theme_button = ttk.Button(bar, text="深色模式" if self.theme == "light" else "淺色模式",
+                                       command=self.toggle_theme)
+        self.theme_button.pack(side="right", padx=8)
         roots = [r[0] for r in self.db.execute("SELECT root FROM runs GROUP BY root ORDER BY max(id) DESC")]
         drives = os.listdrives() if core.WIN else []
         bar = line()
@@ -174,7 +178,7 @@ class Window:
                         command=self.save_prefs).pack(side="left")
         label("排除使用分號分隔，每百項暫停可降低 NAS 負載。保存期限依範圍套用。")
         section = win
-        self.status = ttk.Label(win, foreground=BLUE)
+        self.status = ttk.Label(win, style="Status.TLabel")
         self.status.pack(side="bottom", anchor="w", padx=20, pady=6)
         self.progress = ttk.Progressbar(win, mode="indeterminate")
         self.progress.pack(side="bottom", fill="x", padx=20)
@@ -183,13 +187,13 @@ class Window:
         self.overview, self.growth = ttk.Frame(self.tabs), ttk.Frame(self.tabs)
         self.tabs.add(self.overview, text="目前使用狀況")
         self.tabs.add(self.growth, text="成長比較")
-        self.summary = ttk.Label(self.overview, padding=10)
+        self.summary = ttk.Label(self.overview, padding=(18, 12), font=("Microsoft JhengHei UI", 11, "bold"))
         self.summary.pack(anchor="w")
-        self.ring = tk.Canvas(self.overview, height=140, bg="white", highlightthickness=0)
-        self.ring.pack(fill="x")
+        self.ring = tk.Canvas(self.overview, height=148, bg=self.palette.background, highlightthickness=0)
+        self.ring.pack(fill="x", padx=18, pady=(0, 12))
         self.ring.bind("<Configure>", lambda e: self.render_dashboard())
         panels = ttk.Frame(self.overview)
-        panels.pack(fill="both", expand=True)
+        panels.pack(fill="both", expand=True, padx=14, pady=(0, 8))
         self.top_views = []
         for i, title in enumerate(("同層最大資料夾 Top 20", "最大檔案 Top 20", "副檔名佔比")):
             panel = ttk.LabelFrame(panels, text=title)
@@ -224,11 +228,10 @@ class Window:
         bar = line()
         self.cards = []
         for _ in range(5):
-            card = ttk.Label(bar, background="#eff6fc", anchor="center", padding=9,
-                             font=("Microsoft JhengHei UI", 11, "bold"))
+            card = ttk.Label(bar, style="Card.TLabel", anchor="center")
             card.pack(side="left", expand=True, fill="x", padx=3)
             self.cards.append(card)
-        self.chart = tk.Canvas(section, height=145, bg="white", highlightthickness=0)
+        self.chart = tk.Canvas(section, height=145, bg=self.palette.panel, highlightthickness=0)
         self.chart.pack(fill="x", padx=20)
         self.chart.bind("<Configure>", lambda e: self.draw())
         bar = line()
@@ -262,19 +265,38 @@ class Window:
         tree.bind("<Motion>", self.hover)
         tree.bind("<Leave>", self.hide_tip)
         tree.bind("<Button-3>", self.context_menu)
-        tree.tag_configure("growth", foreground="#a82528")
-        tree.tag_configure("reduction", foreground="#176449")
+        self.apply_table_palette()
         win.protocol("WM_DELETE_WINDOW", self.close)
         win.after(80, self.poll)
         self.history()
         threading.Thread(target=lambda: self.queue.put(("volumes", dashboard.drive_capacities())),
                          daemon=True).start()
 
+    def apply_table_palette(self):
+        for tree in (*self.top_views, self.tree):
+            tree.tag_configure("stripe", background=self.palette.stripe)
+        self.tree.tag_configure("growth", foreground=self.palette.increase)
+        self.tree.tag_configure("reduction", foreground=self.palette.decrease)
+
+    def toggle_theme(self):
+        self.theme = "dark" if self.theme == "light" else "light"
+        self.palette = appearance.PALETTES[self.theme]
+        appearance.apply(self.style, self.palette)
+        self.win.configure(bg=self.palette.background)
+        self.ring.configure(bg=self.palette.background)
+        self.chart.configure(bg=self.palette.background)
+        self.theme_button.configure(text="深色模式" if self.theme == "light" else "淺色模式")
+        self.apply_table_palette()
+        self.render_dashboard()
+        self.draw()
+        self.save_prefs()
+
     def save_prefs(self):
         tmp = PREFS.with_suffix(".tmp")
         try:
             tmp.write_text(json.dumps(dict(unit=self.unit.get(), system=self.system.get(),
-                                           short=self.short.get(), notify=self.notify.get())), encoding="utf8")
+                                           short=self.short.get(), notify=self.notify.get(),
+                                           appearance=self.theme)), encoding="utf8")
             tmp.replace(PREFS)
         except OSError as exc:
             messagebox.showerror("無法儲存偏好", str(exc))
@@ -303,7 +325,7 @@ class Window:
     def render_dashboard(self):
         for tree in self.top_views:
             tree.delete(*tree.get_children())
-        self.ring.delete("all")
+        appearance.draw_panel(self.ring, self.palette)
         if not self.current or not self.dashboard_data or self.dashboard_data[0] != self.current["id"]:
             self.summary.config(text="選擇要查看的磁碟或資料夾，按「立即掃描」。掃描完成後會自動保存快照。")
             self.draw_volumes(20)
@@ -321,51 +343,52 @@ class Window:
             return dashboard.size_text(n, self.unit.get())
         if total and used is not None:
             extent = used / total * 360
-            self.ring.create_oval(21, 12, 136, 127, fill="#d9eaf9", outline="")
+            self.ring.create_oval(21, 12, 136, 127, fill=self.palette.track, outline="")
             if extent >= 360:
-                self.ring.create_oval(21, 12, 136, 127, fill=BLUE, outline="")
+                self.ring.create_oval(21, 12, 136, 127, fill=self.palette.accent, outline="")
             elif extent > 0:
                 self.ring.create_arc(21, 12, 136, 127, start=90, extent=-extent,
-                                     fill=BLUE, outline="")
-            self.ring.create_oval(39, 30, 118, 109, fill="white", outline="")
-            self.ring.create_text(79, 70, text=f"{used/total:.0%}", fill=INK)
-            self.ring.create_text(152, 45, anchor="w", fill=INK,
+                                     fill=self.palette.accent, outline="")
+            self.ring.create_oval(39, 30, 118, 109, fill=self.palette.panel, outline="")
+            self.ring.create_text(79, 70, text=f"{used/total:.0%}", fill=self.palette.ink)
+            self.ring.create_text(152, 45, anchor="w", fill=self.palette.ink,
                                   text=f"已用 {fmt(used)}   剩餘 {fmt(total-used)}")
             if used / total > .90:
-                self.ring.create_text(152, 78, anchor="w", fill="#a82528", text="磁碟剩餘空間低於 10%")
+                self.ring.create_text(152, 78, anchor="w", fill=self.palette.increase, text="磁碟剩餘空間低於 10%")
         else:
-            self.ring.create_text(20, 22, anchor="w", text="此範圍無容量資料。")
+            self.ring.create_text(20, 22, anchor="w", text="此範圍無容量資料。", fill=self.palette.ink)
         self.draw_volumes(425)
         tops, extensions, _ = self.dashboard_data[1]
         for tree, rows in zip(self.top_views, tops):
-            for path, size in rows:
-                tree.insert("", "end", values=(path, fmt(size)))
+            for i, (path, size) in enumerate(rows):
+                tree.insert("", "end", values=(path, fmt(size)), tags=("stripe",) if i % 2 else ())
         denominator = sum(size for _, size in extensions)
-        for ext, size in extensions[:20]:
+        for i, (ext, size) in enumerate(extensions[:20]):
             share = f" · {size/denominator:.1%}" if denominator else ""
-            self.top_views[2].insert("", "end", values=(ext, fmt(size) + share))
+            self.top_views[2].insert("", "end", values=(ext, fmt(size) + share),
+                                     tags=("stripe",) if i % 2 else ())
 
     def draw_volumes(self, start):
         c = self.ring
         width = max(c.winfo_width(), 1)
         if self.volumes and width > start + 120:
-            c.create_text(start, 15, text="本機磁碟容量", anchor="w", fill=INK)
+            c.create_text(start, 15, text="本機磁碟容量", anchor="w", fill=self.palette.ink)
         for index, (root, usage) in enumerate(self.volumes):
             x = start + index * 112
             if x + 108 > width:
-                c.create_text(width-8, 16, text="…", anchor="e", fill=INK)
+                c.create_text(width-8, 16, text="…", anchor="e", fill=self.palette.ink)
                 break
             if not usage.total:
                 continue
             share = usage.used / usage.total
-            c.create_oval(x, 30, x+57, 87, fill=BLUE if share >= 1 else "#d9eaf9", outline="")
+            c.create_oval(x, 30, x+57, 87, fill=self.palette.accent if share >= 1 else self.palette.track, outline="")
             if 0 < share < 1:
-                c.create_arc(x, 30, x+57, 87, start=90, extent=-360*share, fill=BLUE, outline="")
-            c.create_oval(x+8, 38, x+49, 79, fill="white", outline="")
-            c.create_text(x+28, 59, text=root, fill=INK)
+                c.create_arc(x, 30, x+57, 87, start=90, extent=-360*share, fill=self.palette.accent, outline="")
+            c.create_oval(x+8, 38, x+49, 79, fill=self.palette.panel, outline="")
+            c.create_text(x+28, 59, text=root, fill=self.palette.ink)
             free = dashboard.size_text(usage.free, self.unit.get())
-            c.create_text(x, 100, text=f"已用 {share:.0%}", anchor="w", fill=INK)
-            c.create_text(x, 119, text=free + " 可用", anchor="w", fill=INK)
+            c.create_text(x, 100, text=f"已用 {share:.0%}", anchor="w", fill=self.palette.ink)
+            c.create_text(x, 119, text=free + " 可用", anchor="w", fill=self.palette.ink)
 
     def hide_tip(self, event=None):
         if self.tooltip_window:
@@ -584,14 +607,14 @@ class Window:
 
     def draw(self):
         c = self.chart
-        c.delete("all")
+        appearance.draw_panel(c, self.palette)
         if not self.current:
-            c.create_text(15, 30, anchor="w", text="完成掃描後顯示容量趨勢。")
+            c.create_text(15, 30, anchor="w", text="完成掃描後顯示容量趨勢。", fill=self.palette.ink)
             return
         rows = [r for r in self.visible if r["stamp"] <= self.current["stamp"] and
                 r["rules"] == self.current["rules"] and r["device"] == self.current["device"]][:60][::-1]
         scale = max([r["total"] or 0 for r in rows]+[r["size"] or 0 for r in rows]+[1])
-        for j,(key,name,color) in enumerate([("total","總容量","#8594aa"),("used","已用",BLUE),("size","範圍","#008673")]):
+        for j,(key,name,color) in enumerate([("total","總容量",self.palette.muted),("used","已用",self.palette.accent),("size","範圍",self.palette.decrease)]):
             c.create_text(6,14+24*j,text=name,fill=color,anchor="w")
             prev = None
             for i,r in enumerate(rows):
@@ -606,7 +629,7 @@ class Window:
                 prev = x,y
         if not rows:
             return
-        c.create_text(80,80,anchor="w",text=stamp(rows[0])+"   →   "+stamp(rows[-1])+"   依快照順序")
+        c.create_text(80,80,anchor="w",fill=self.palette.muted,text=stamp(rows[0])+"   →   "+stamp(rows[-1])+"   依快照順序")
         daily = {}
         for entry in rows:
             daily[stamp(entry)[:10]] = entry
@@ -616,16 +639,16 @@ class Window:
             before = daily.get(previous_day)
             if dashboard.comparable(before, entry):
                 changes.append(entry["size"] - before["size"])
-        c.create_text(6,115,anchor="w",text="每日成長",fill=INK)
+        c.create_text(6,115,anchor="w",text="每日成長",fill=self.palette.ink)
         if changes:
             scale = max(1, max(map(abs, changes)))
             for i, value in enumerate(changes):
                 x = 82 + i * min(30, (c.winfo_width()-90)/len(changes))
                 y = 117 - 22 * value / scale
                 c.create_rectangle(x, min(y,117), x+8, max(y,117),
-                                   fill="#a82528" if value>0 else "#176449", outline="")
+                                   fill=self.palette.increase if value>0 else self.palette.decrease, outline="")
         else:
-            c.create_text(82,115,anchor="w",text="需要連續兩天的完整可比快照",fill=INK)
+            c.create_text(82,115,anchor="w",text="需要連續兩天的完整可比快照",fill=self.palette.ink)
 
     def refresh(self, output=None):
         if self.busy:
@@ -669,11 +692,11 @@ class Window:
                 self.dashboard_data = self.current["id"], overview
             self.render_dashboard()
             self.full_paths.clear()
-            for row in rows[:1000]:
+            for i, row in enumerate(rows[:1000]):
                 path = os.path.basename(row[0]) if self.short.get() else row[0]
                 values = [path] + [dashboard.size_text(row[i], unit, i == 2) for i in (1, 2, 3)] + list(row[4:])
                 tag = "growth" if (row[2] or 0) > 0 else "reduction" if (row[2] or 0) < 0 else ""
-                item = self.tree.insert("", "end", values=values, tags=(tag,))
+                item = self.tree.insert("", "end", values=values, tags=tuple(filter(None, (tag, "stripe" if i % 2 else ""))))
                 self.full_paths[item] = row[0]
             skipped = self.dashboard_data[1][2]
             count = "僅顯示前 1,000 筆" if len(rows) > 1000 else f"{len(rows)} 筆"

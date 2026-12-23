@@ -163,7 +163,17 @@ class TestSnapshots(unittest.TestCase):
     def test_ui(self):
         win = monitor.tk.Tk()
         self.addCleanup(win.destroy)
+        prefs = self.root.parent / "test-preferences.json"
+        prefs_patch = patch.object(monitor, "PREFS", prefs)
+        prefs_patch.start()
+        self.addCleanup(prefs_patch.stop)
         app = monitor.Window(win)
+        self.assertEqual(app.theme, "light")
+        app.theme_button.invoke()
+        self.assertEqual(app.theme, "dark")
+        self.assertIn('"appearance": "dark"', prefs.read_text(encoding="utf8"))
+        app.theme_button.invoke()
+        self.assertEqual(app.theme, "light")
         self.addCleanup(app.db.close)
         app.path.set(str(self.root))
         (self.root / "test").mkdir()

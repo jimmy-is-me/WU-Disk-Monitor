@@ -1,0 +1,68 @@
+name: Publish v1.2.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-v1.2.0.yml']
+  workflow_dispatch:
+concurrency:
+  group: release-v1.2.0
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - run: python -m pip install pyinstaller==6.14.2
+      - run: ./build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WU-Disk-Monitor-1.2.0-win64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v1.2.0
+      ZIP: WU-Disk-Monitor-1.2.0-win64.zip
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: WU-Disk-Monitor-1.2.0-win64
+      - name: Publish the tested Windows ZIP
+        run: |
+          sha256sum "$ZIP" > SHA256SUMS.txt
+          unzip -tq "$ZIP"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo 'Release already exists.'
+            exit 1
+          fi
+          cat > release-notes.md <<'EOF'
+          介面採用暖白、鼠尾草綠與漸層卡片，更新容量圖、表格、導覽及主要掃描按鈕。右上角可切換淺色／深色，會記住選擇。既有快照可沿用。
+
+          下載 Windows x64 免安裝 ZIP，解壓縮後執行 `WUDiskMonitor.exe`，請保留 `_internal` 資料夾。EXE 未簽章。
+          EOF
+          gh release create "$TAG" "$ZIP" SHA256SUMS.txt --target "$GITHUB_SHA" --title "WU Disk Monitor v1.2.0" --notes-file release-notes.md --draft
+          gh release edit "$TAG" --draft=false --latest
+      - name: Verify public downloads
+        run: |
+          mkdir verified
+          cd verified
+          root="https://github.com/$GH_REPO/releases/latest/download"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$root/$ZIP" -o "$ZIP"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$root/SHA256SUMS.txt" -o SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$ZIP"
