@@ -7,11 +7,13 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 import alerts
 import appearance
+import workspace_view
 import core
 import dashboard
 import webbrowser
@@ -73,7 +75,7 @@ def schedule(settings, hour):
 class Window:
     def __init__(self, win):
         self.win = win
-        win.title("WU Disk Monitor  |  硬碟空間成長監控   v1.2.0")
+        win.title("WU Disk Monitor  |  硬碟空間成長監控   v1.3.0")
         win.geometry("1210x790")
         win.minsize(1050, 700)
         self.style = ttk.Style(win)
@@ -86,6 +88,9 @@ class Window:
         self.sort, self.desc = 2, True
         self.current = self.base = None
         self.runs = []
+        self.dashboard_status = "就緒 · 選擇磁碟或資料夾開始掃描"
+        self.scan_started = None
+        self.icon_controls = []
         self.visible = []
         self.full_paths = {}
         self.dashboard_data = None
@@ -115,10 +120,12 @@ class Window:
         def label(text):
             ttk.Label(bar, text=text).pack(side="left", padx=4)
 
-        def button(text, action, accent=False):
+        def button(text, action, accent=False, icon=None):
             b = ttk.Button(bar, text=text, command=action,
                            style="Accent.TButton" if accent else "TButton")
             b.pack(side="left", padx=3)
+            if icon:
+                self.icon_controls.append((b, icon, accent))
             return b
 
         def field(text, value="", width=10, values=None):
@@ -152,16 +159,16 @@ class Window:
         drives = os.listdrives() if core.WIN else []
         bar = line()
         self.path = field("範圍", roots[0] if roots else (drives[0] if drives else ""), 54, list(dict.fromkeys(roots+drives)))
-        button("瀏覽", self.browse)
-        button("讀取紀錄", self.history)
+        button("瀏覽", self.browse, icon="folder")
+        button("讀取紀錄", self.history, icon="file")
         self.path.bind("<<ComboboxSelected>>", lambda e: self.history())
-        button("立即掃描", self.start, True)
+        button("立即掃描", self.start, True, "scan")
         button("取消", self.stop.set)
         label("單位")
         unit = self.unit_control = ttk.Combobox(bar, textvariable=self.unit, values=dashboard.UNITS, state="readonly", width=6)
         unit.pack(side="left")
         unit.bind("<<ComboboxSelected>>", self.change_view)
-        button("進階設定", self.toggle_settings)
+        button("進階設定", self.toggle_settings, icon="settings")
         self.advanced = ttk.Frame(win)
         section = self.advanced
         bar = line()
@@ -184,16 +191,23 @@ class Window:
         self.progress.pack(side="bottom", fill="x", padx=20)
         self.tabs = ttk.Notebook(win)
         self.tabs.pack(fill="both", expand=True, padx=15, pady=5)
-        self.overview, self.growth = ttk.Frame(self.tabs), ttk.Frame(self.tabs)
-        self.tabs.add(self.overview, text="目前使用狀況")
+        self.overview, self.growth, self.details = (ttk.Frame(self.tabs) for _ in range(3))
+        self.tabs.add(self.overview, text="使用總覽")
         self.tabs.add(self.growth, text="成長比較")
-        self.summary = ttk.Label(self.overview, padding=(18, 12), font=("Microsoft JhengHei UI", 11, "bold"))
+        self.tabs.add(self.details, text="掃描排行")
+        self.ring = tk.Canvas(self.overview, bg=self.palette.background, highlightthickness=0,
+                              yscrollincrement=24)
+        scroll = ttk.Scrollbar(self.overview, command=self.ring.yview)
+        scroll.pack(side="right", fill="y")
+        self.ring.configure(yscrollcommand=scroll.set)
+        self.ring.pack(fill="both", expand=True)
+        self.workspace = workspace_view.Workspace(self.ring, self)
+        self.ring.bind("<Configure>", lambda e: self.workspace.draw())
+        self.ring.bind("<MouseWheel>", lambda e: self.ring.yview_scroll(-int(e.delta/120), "units"))
+        self.summary = ttk.Label(self.details, padding=(18,12), style="Status.TLabel")
         self.summary.pack(anchor="w")
-        self.ring = tk.Canvas(self.overview, height=148, bg=self.palette.background, highlightthickness=0)
-        self.ring.pack(fill="x", padx=18, pady=(0, 12))
-        self.ring.bind("<Configure>", lambda e: self.render_dashboard())
-        panels = ttk.Frame(self.overview)
-        panels.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+        panels = ttk.Frame(self.details)
+        panels.pack(fill="both", expand=True, padx=14, pady=(0,8))
         self.top_views = []
         for i, title in enumerate(("同層最大資料夾 Top 20", "最大檔案 Top 20", "副檔名佔比")):
             panel = ttk.LabelFrame(panels, text=title)
@@ -211,6 +225,8 @@ class Window:
             self.top_views.append(tree)
         panels.rowconfigure(0, weight=1)
         section = self.growth
+        bar = line()
+        ttk.Label(bar, text="比較兩次掃描，查看哪些資料夾增加或縮小。", style="Status.TLabel").pack(side="left")
         bar = line()
         self.date = field("快照日期", "", 12, [""])
         self.date.bind("<<ComboboxSelected>>", lambda e: self.history())
@@ -266,11 +282,33 @@ class Window:
         tree.bind("<Leave>", self.hide_tip)
         tree.bind("<Button-3>", self.context_menu)
         self.apply_table_palette()
+        self.apply_icons()
         win.protocol("WM_DELETE_WINDOW", self.close)
         win.after(80, self.poll)
         self.history()
         threading.Thread(target=lambda: self.queue.put(("volumes", dashboard.drive_capacities())),
                          daemon=True).start()
+
+    def apply_icons(self):
+        self.icons = {}
+        for name in workspace_view.ICONS:
+            self.icons[name] = workspace_view.widget_icon(self.win, name, self.palette.accent)
+        self.icons["scan-primary"] = workspace_view.widget_icon(self.win, "scan", self.palette.on_accent)
+        for button, icon, accent in self.icon_controls:
+            button.configure(image=self.icons[icon+"-primary" if accent else icon], compound="left")
+        for tab, icon in zip((self.overview, self.growth, self.details), ("drive", "trend", "layers")):
+            self.tabs.tab(tab, image=self.icons[icon], compound="left")
+
+    def show_dashboard_help(self):
+        messagebox.showinfo("怎麼讀這個畫面",
+                            "磁碟剩餘空間是整顆磁碟的數字。\n"
+                            "排名和類型佔比只計算這次指定範圍內已掃描的檔案。\n"
+                            "同範圍至少需要兩筆完整且可比的快照，才會顯示使用趨勢。\n"
+                            "掃描採唯讀方式。進度以已查看項目呈現，沒有預先估算總數。")
+
+    def update_dashboard_status(self, text):
+        self.dashboard_status = text
+        self.workspace.set_status(text)
 
     def apply_table_palette(self):
         for tree in (*self.top_views, self.tree):
@@ -287,6 +325,7 @@ class Window:
         self.chart.configure(bg=self.palette.background)
         self.theme_button.configure(text="深色模式" if self.theme == "light" else "淺色模式")
         self.apply_table_palette()
+        self.apply_icons()
         self.render_dashboard()
         self.draw()
         self.save_prefs()
@@ -325,13 +364,11 @@ class Window:
     def render_dashboard(self):
         for tree in self.top_views:
             tree.delete(*tree.get_children())
-        appearance.draw_panel(self.ring, self.palette)
+        self.workspace.draw()
         if not self.current or not self.dashboard_data or self.dashboard_data[0] != self.current["id"]:
-            self.summary.config(text="選擇要查看的磁碟或資料夾，按「立即掃描」。掃描完成後會自動保存快照。")
-            self.draw_volumes(20)
+            self.summary.config(text="完成掃描後，這裡顯示完整 Top 20 與檔案類型。")
             return
         run = self.current
-        total, used = run["total"], run["used"]
         note = f'{run["root"]}   ｜   {stamp(run)}   ｜   {run["status"]}'
         forecast = dashboard.runway(self.runs, run)
         if forecast is not None:
@@ -341,23 +378,6 @@ class Window:
         self.summary.config(text=note)
         def fmt(n):
             return dashboard.size_text(n, self.unit.get())
-        if total and used is not None:
-            extent = used / total * 360
-            self.ring.create_oval(21, 12, 136, 127, fill=self.palette.track, outline="")
-            if extent >= 360:
-                self.ring.create_oval(21, 12, 136, 127, fill=self.palette.accent, outline="")
-            elif extent > 0:
-                self.ring.create_arc(21, 12, 136, 127, start=90, extent=-extent,
-                                     fill=self.palette.accent, outline="")
-            self.ring.create_oval(39, 30, 118, 109, fill=self.palette.panel, outline="")
-            self.ring.create_text(79, 70, text=f"{used/total:.0%}", fill=self.palette.ink)
-            self.ring.create_text(152, 45, anchor="w", fill=self.palette.ink,
-                                  text=f"已用 {fmt(used)}   剩餘 {fmt(total-used)}")
-            if used / total > .90:
-                self.ring.create_text(152, 78, anchor="w", fill=self.palette.increase, text="磁碟剩餘空間低於 10%")
-        else:
-            self.ring.create_text(20, 22, anchor="w", text="此範圍無容量資料。", fill=self.palette.ink)
-        self.draw_volumes(425)
         tops, extensions, _ = self.dashboard_data[1]
         for tree, rows in zip(self.top_views, tops):
             for i, (path, size) in enumerate(rows):
@@ -367,28 +387,6 @@ class Window:
             share = f" · {size/denominator:.1%}" if denominator else ""
             self.top_views[2].insert("", "end", values=(ext, fmt(size) + share),
                                      tags=("stripe",) if i % 2 else ())
-
-    def draw_volumes(self, start):
-        c = self.ring
-        width = max(c.winfo_width(), 1)
-        if self.volumes and width > start + 120:
-            c.create_text(start, 15, text="本機磁碟容量", anchor="w", fill=self.palette.ink)
-        for index, (root, usage) in enumerate(self.volumes):
-            x = start + index * 112
-            if x + 108 > width:
-                c.create_text(width-8, 16, text="…", anchor="e", fill=self.palette.ink)
-                break
-            if not usage.total:
-                continue
-            share = usage.used / usage.total
-            c.create_oval(x, 30, x+57, 87, fill=self.palette.accent if share >= 1 else self.palette.track, outline="")
-            if 0 < share < 1:
-                c.create_arc(x, 30, x+57, 87, start=90, extent=-360*share, fill=self.palette.accent, outline="")
-            c.create_oval(x+8, 38, x+49, 79, fill=self.palette.panel, outline="")
-            c.create_text(x+28, 59, text=root, fill=self.palette.ink)
-            free = dashboard.size_text(usage.free, self.unit.get())
-            c.create_text(x, 100, text=f"已用 {share:.0%}", anchor="w", fill=self.palette.ink)
-            c.create_text(x, 119, text=free + " 可用", anchor="w", fill=self.palette.ink)
 
     def hide_tip(self, event=None):
         if self.tooltip_window:
@@ -510,7 +508,10 @@ class Window:
                 self.render_dashboard()
                 continue
             if cb == "count":
-                self.status.config(text=f"已查看 {result:,} 筆")
+                elapsed = round(time.monotonic() - self.scan_started) if self.scan_started is not None else 0
+                note = f"掃描中 · 已查看 {result:,} 項 · {elapsed:,} 秒 · 可按取消"
+                self.status.config(text=note)
+                self.update_dashboard_status(note)
                 continue
             self.busy = False
             self.progress.stop()
@@ -519,7 +520,9 @@ class Window:
             if cb:
                 cb(result)
             else:
-                self.status.config(text="已取消" if isinstance(result, core.Cancelled) else str(result))
+                message = "已取消掃描 · 沒有寫入未完成的快照" if isinstance(result, core.Cancelled) else "作業失敗 · 請查看下方狀態"
+                self.update_dashboard_status(message)
+                self.status.config(text=message if isinstance(result, core.Cancelled) else str(result))
 
     def start(self):
         if self.busy:
@@ -528,9 +531,14 @@ class Window:
             opts = self.confirm("確認掃描範圍")
             if opts:
                 first = not self.db.execute("SELECT 1 FROM runs LIMIT 1").fetchone()
+                self.tabs.select(self.overview)
+                self.scan_started = time.monotonic()
+                self.update_dashboard_status("正在列舉檔案 · 程式可繼續操作，也可按取消")
                 self.progress.start(12)
 
                 def done(run_id):
+                    self.scan_started = None
+                    self.update_dashboard_status("掃描已完成 · 正在整理容量與排行")
                     self.path.set(opts["root"])
                     self.date.delete(0, "end")
                     self.history()
@@ -609,7 +617,10 @@ class Window:
         c = self.chart
         appearance.draw_panel(c, self.palette)
         if not self.current:
-            c.create_text(15, 30, anchor="w", text="完成掃描後顯示容量趨勢。", fill=self.palette.ink)
+            c.create_text(18, 29, anchor="w", text="還沒有快照可以比較", fill=self.palette.ink,
+                          font=("Microsoft JhengHei UI", 14, "bold"))
+            c.create_text(18, 64, anchor="w", text="從「使用總覽」開始掃描，再用同範圍的第二筆完整快照比較。",
+                          fill=self.palette.muted)
             return
         rows = [r for r in self.visible if r["stamp"] <= self.current["stamp"] and
                 r["rules"] == self.current["rules"] and r["device"] == self.current["device"]][:60][::-1]
@@ -699,6 +710,7 @@ class Window:
                 item = self.tree.insert("", "end", values=values, tags=tuple(filter(None, (tag, "stripe" if i % 2 else ""))))
                 self.full_paths[item] = row[0]
             skipped = self.dashboard_data[1][2]
+            self.update_dashboard_status(f'{self.current["status"]} · {stamp(self.current)} · 略過 {skipped:,} 項')
             count = "僅顯示前 1,000 筆" if len(rows) > 1000 else f"{len(rows)} 筆"
             self.status.config(text=f'{self.current["status"]}  ｜  {count}  ｜  略過 {skipped:,} 項')
         self.work(fetch, display)
