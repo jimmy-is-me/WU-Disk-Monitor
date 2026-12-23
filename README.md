@@ -6,7 +6,7 @@
 
 ## 下載與第一次使用
 
-1. 登入 GitHub，進入 [Windows portable](https://github.com/jimmy-is-me/WU-Disk-Monitor/actions/workflows/windows.yml)，選擇 main 成功的建置，在 Artifacts 下載 WU-Disk-Monitor-1.0.0-win64。若外層 ZIP 內還有 ZIP，請繼續解壓縮。保留整個資料夾與 _internal，執行 WUDiskMonitor.exe。產物有保存期限，可自行建置。未簽章，若遇 SmartScreen 請先核對來源或自行建置。
+1. [下載 Windows x64 免安裝 ZIP](https://github.com/jimmy-is-me/WU-Disk-Monitor/releases/download/v1.0.0/WU-Disk-Monitor-1.0.0-win64.zip) 並解壓縮，保留整個資料夾與 `_internal`，執行 `WUDiskMonitor.exe`。[v1.0.0 發行頁](https://github.com/jimmy-is-me/WU-Disk-Monitor/releases/tag/v1.0.0) 提供 SHA-256 驗證檔。EXE 未簽章。
 2. 選磁碟、瀏覽資料夾或輸入完整路徑，例如 D:\照片、\\server\share\照片。僅掃描確認的單一範圍。映射磁碟須在相同帳戶工作階段可用。排程建議用 UNC。可用分號分隔排除名稱或相對路徑（如 *.tmp;Cache;照片\縮圖）。比對忽略大小寫，* 可跨目錄分隔符。每百筆暫停預設 50 ms，NAS 可提高至 500–2000。單線程依序列舉。
 3. 先按「開始掃描」，隔天以相同範圍和規則再掃一次。選「上次完整」，查看「資料夾」的增減 Bytes，預設由大到小。父層包含子層，不能跨層加總。雙擊可深入，按「上一層」返回。看同層排名請用「本層內容」。按欄名切換排序、搜尋後按 Enter，選取後可由檔案總管定位。
 4. 輸入日期或月份後按「篩選」，可選當時的快照。圖表顯示符合篩選及範圍條件的最近 60 筆，水平間距代表掃描次序。比較基準可在篩選日期外，表格上方顯示實際基準時間。報表限顯示前 1,000 列，CSV 匯出目前檢視及搜尋的全部結果，使用 UTF-8 BOM，請選新檔名。報表含相對路徑，請妥善保管。
