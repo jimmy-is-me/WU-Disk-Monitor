@@ -8,6 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+import alerts
 import core
 import monitor
 import dashboard
@@ -94,6 +95,19 @@ class TestSnapshots(unittest.TestCase):
         self.assertEqual(row[1], "123")
         self.assertEqual(row[7], "'+0.00 MB")
         self.assertEqual(dashboard.size_text(-1500000), "−1.50 MB")
+
+    def test_growth_notification_conditions(self):
+        sub = self.root / "logs"
+        sub.mkdir()
+        earlier = dt.datetime.now().replace(hour=12) - dt.timedelta(days=1)
+        with patch("time.time", return_value=earlier.timestamp()):
+            core.scan(self.root)
+        (sub / "app.log").write_bytes(b"123")
+        core.scan(self.root)
+        self.assertTrue(any("logs" in message for message in
+                            alerts.reasons(self.db, self.history()[0], growth_bytes=2)))
+        self.assertFalse(any("logs" in message for message in
+                             alerts.reasons(self.db, self.history()[0], growth_bytes=3)))
 
     def test_empty_scope(self):
         run = core.scan(self.root)

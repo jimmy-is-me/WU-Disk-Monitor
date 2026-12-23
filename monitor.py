@@ -10,6 +10,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
+import alerts
 import core
 import dashboard
 import webbrowser
@@ -39,7 +40,11 @@ def daily():
     if not CONFIG.exists():
         return 2
     try:
-        core.scan(**json.loads(CONFIG.read_text(encoding="utf8")))
+        settings = json.loads(CONFIG.read_text(encoding="utf8"))
+        notify = settings.pop("notify", False)
+        run_id = core.scan(**settings)
+        if notify:
+            alerts.notify(run_id)
         return 0
     except Exception as error:
         (core.HOME / "daily-error.txt").write_text(str(error), encoding="utf8")
@@ -101,6 +106,7 @@ class Window:
             prefs = {}
         self.unit = tk.StringVar(value=prefs.get("unit") if prefs.get("unit") in dashboard.UNITS else "MB")
         self.system = tk.BooleanVar(value=prefs.get("system", True))
+        self.notify = tk.BooleanVar(value=prefs.get("notify", False))
         self.short = tk.BooleanVar(value=prefs.get("short", False))
 
         def line():
@@ -163,6 +169,8 @@ class Window:
         button("移除排程", lambda: self.plan(False))
         bar = line()
         ttk.Checkbutton(bar, text="略過資源回收筒與系統還原資料夾", variable=self.system,
+                        command=self.save_prefs).pack(side="left")
+        ttk.Checkbutton(bar, text="Windows 空間警示（1 GB／10%）", variable=self.notify,
                         command=self.save_prefs).pack(side="left")
         label("排除使用分號分隔，每百項暫停可降低 NAS 負載。保存期限依範圍套用。")
         section = win
@@ -266,7 +274,7 @@ class Window:
         tmp = PREFS.with_suffix(".tmp")
         try:
             tmp.write_text(json.dumps(dict(unit=self.unit.get(), system=self.system.get(),
-                                           short=self.short.get())), encoding="utf8")
+                                           short=self.short.get(), notify=self.notify.get())), encoding="utf8")
             tmp.replace(PREFS)
         except OSError as exc:
             messagebox.showerror("無法儲存偏好", str(exc))
@@ -443,6 +451,8 @@ class Window:
                 return
             if not enable and not messagebox.askyesno("排程", "移除每日排程？"):
                 return
+            if opts:
+                opts["notify"] = self.notify.get()
             schedule(opts, self.hour.get())
             self.status.config(text="排程已更新" if enable else "已移除排程")
         except Exception as exc:
@@ -469,6 +479,9 @@ class Window:
         self.win.after(80, self.poll)
         while not self.queue.empty():
             cb, result = self.queue.get()
+            if cb == "alert_error":
+                messagebox.showwarning("Windows 通知無法送出", result)
+                continue
             if cb == "volumes":
                 self.volumes = result
                 self.render_dashboard()
@@ -494,10 +507,17 @@ class Window:
                 first = not self.db.execute("SELECT 1 FROM runs LIMIT 1").fetchone()
                 self.progress.start(12)
 
-                def done(_):
+                def done(run_id):
                     self.path.set(opts["root"])
                     self.date.delete(0, "end")
                     self.history()
+                    if self.notify.get():
+                        def show_alert():
+                            try:
+                                alerts.notify(run_id)
+                            except (OSError, subprocess.SubprocessError) as exc:
+                                self.queue.put(("alert_error", str(exc)))
+                        threading.Thread(target=show_alert, daemon=True).start()
                     if first and self.current and self.current["status"] == "完整" and core.WIN and getattr(sys, "frozen", False):
                         self.win.after(100, self.offer_daily)
                 self.work(lambda: core.scan(**opts, stop=self.stop,
