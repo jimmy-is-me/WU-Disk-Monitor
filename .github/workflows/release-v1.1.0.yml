@@ -1,0 +1,57 @@
+name: Publish v1.1.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-v1.1.0.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: release-v1.1.0
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v1.1.0
+      VERIFIED_COMMIT: ef31086425d4185a59c6642b55f15fd774db29e7
+      ZIP: WU-Disk-Monitor-1.1.0-win64.zip
+    steps:
+      - name: Fetch and verify the tested Windows build
+        run: |
+          gh run download 51383282944 --name WU-Disk-Monitor-1.1.0-win64
+          printf '%s  %s\n' '0fedcfbb48fb8780ea086ce9a5d40a35b787cb146a94c9624b0abe1a6fa06934' "$ZIP" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - name: Publish verified portable ZIP
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists. Inspect it before making changes."
+            exit 1
+          fi
+          cat > release-notes.md <<'EOF'
+          WU Disk Monitor｜硬碟空間成長監控，Powered by WUMETAX。
+
+          下載 **WU-Disk-Monitor-1.1.0-win64.zip**，完整解壓縮後執行 **WUDiskMonitor.exe**。適用於 Windows 10/11 x64，免安裝。請保留隨附的 `_internal` 資料夾。EXE 未簽章。
+
+          Windows CI 已通過 10 項測試，並驗證打包後啟動與每日快照入口。[建置紀錄](https://github.com/jimmy-is-me/WU-Disk-Monitor/actions/runs/51383282944) · [繁中使用說明](https://github.com/jimmy-is-me/WU-Disk-Monitor#下載與第一次使用)
+
+          預設開啟「目前使用狀況」，提供磁碟容量圖與 Top 20。新增 MB 顯示、任選快照比較、CSV／HTML 及選用 Windows 空間警示。既有 SQLite 快照可直接讀取。
+
+          **SHA256SUMS.txt** 可用於核對 ZIP 完整性。
+          EOF
+          gh release create "$TAG" "$ZIP" SHA256SUMS.txt --target "$VERIFIED_COMMIT" --title "WU Disk Monitor v1.1.0" --notes-file release-notes.md --draft
+          gh release edit "$TAG" --draft=false --latest
+      - name: Verify public downloads and checksum
+        env:
+          RELEASE_ROOT: https://github.com/jimmy-is-me/WU-Disk-Monitor/releases/download/v1.1.0
+        run: |
+          mkdir verified
+          cd verified
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$RELEASE_ROOT/$ZIP" --output "$ZIP"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$RELEASE_ROOT/SHA256SUMS.txt" --output SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          unzip -tq "$ZIP"
