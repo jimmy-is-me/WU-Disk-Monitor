@@ -47,8 +47,8 @@ jobs:
           sha256sum "$ZIP" > SHA256SUMS.txt
           unzip -tq "$ZIP"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo 'Release already exists.'
-            exit 1
+            echo 'Release already exists. Verify its public assets in the next step.'
+            exit 0
           fi
           cat > release-notes.md <<'EOF'
           介面採用暖白、鼠尾草綠與漸層卡片，更新容量圖、表格、導覽及主要掃描按鈕。右上角可切換淺色／深色，會記住選擇。既有快照可沿用。
@@ -61,7 +61,7 @@ jobs:
         run: |
           mkdir verified
           cd verified
-          root="https://github.com/$GH_REPO/releases/latest/download"
+          root="https://github.com/$GH_REPO/releases/download/$TAG"
           curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$root/$ZIP" -o "$ZIP"
           curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$root/SHA256SUMS.txt" -o SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
