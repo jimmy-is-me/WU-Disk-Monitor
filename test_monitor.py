@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import core
 import monitor
+import dashboard
 
 
 class TestSnapshots(unittest.TestCase):
@@ -74,6 +75,31 @@ class TestSnapshots(unittest.TestCase):
                 os.rmdir(core.extended(str(sub)))
                 sub = sub.parent
 
+    def test_existing_snapshot_and_export_units(self):
+        (self.root / "a.bin").write_bytes(b"123")
+        run = core.scan(self.root)
+        (self.root / "sub").mkdir()
+        core.scan(self.root)
+        before, after = reversed(self.history())
+        self.assertEqual(before["id"], run)
+        self.assertTrue(dashboard.comparable(before, after))
+        self.assertEqual(dashboard.current_usage(self.db, run)[1], [(".bin", 3)])
+        core.scan(self.root, exclude=dashboard.SYSTEM)
+        self.assertFalse(dashboard.comparable(after, self.history()[0]))
+        out = self.root / "units.csv"
+        core.export(out, [("a.bin", 123, 123, 123, "", "")], "MB")
+        with out.open(encoding="utf-8-sig") as fp:
+            headers, row = csv.reader(fp)
+        self.assertEqual(headers[1], "邏輯 Bytes")
+        self.assertEqual(row[1], "123")
+        self.assertEqual(row[7], "'+0.00 MB")
+        self.assertEqual(dashboard.size_text(-1500000), "−1.50 MB")
+
+    def test_empty_scope(self):
+        run = core.scan(self.root)
+        self.assertEqual(self.history()[0]["size"], 0)
+        self.assertEqual(dashboard.current_usage(self.db, run), ([[], []], [], 0))
+
     def test_partial(self):
         (self.root / "private").mkdir()
         core.scan(self.root)
@@ -136,8 +162,10 @@ class TestSnapshots(unittest.TestCase):
             self.assertFalse(app.busy)
         with patch.object(monitor.messagebox,"askokcancel",return_value=True):
             next(b for bar in win.winfo_children() for b in bar.winfo_children()
-                 if isinstance(b,monitor.ttk.Button) and b["text"]=="開始掃描").invoke()
+                 if isinstance(b,monitor.ttk.Button) and b["text"]=="立即掃描").invoke()
             wait()
+        self.assertEqual(app.tabs.select(), str(app.overview))
+        self.assertIn(app.unit.get(), dashboard.UNITS)
         self.assertEqual(app.current["size"],3)
         app.tree.selection_set(app.tree.get_children()[0])
         app.enter(None)

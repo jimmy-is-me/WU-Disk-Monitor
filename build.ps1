@@ -1,8 +1,10 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
+python make_icon.py
+if ($LASTEXITCODE) { throw "Icon generation failed" }
 python -m unittest -v
 if ($LASTEXITCODE) { throw "Tests failed" }
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name WUDiskMonitor monitor.py
+python -m PyInstaller --noconfirm --clean --onedir --windowed --icon wu.ico --add-data "wu.ico;." --add-data "wu.png;." --name WUDiskMonitor monitor.py
 if ($LASTEXITCODE) { throw "Build failed" }
 $dir = "dist\WUDiskMonitor"
 Copy-Item README.md,LICENSE,NOTICE.md $dir
@@ -27,5 +29,5 @@ if ($LASTEXITCODE) { throw "Daily snapshot mismatch" }
 } finally {
     $env:LOCALAPPDATA = $oldLocal
 }
-Compress-Archive -Path $dir -DestinationPath dist\WU-Disk-Monitor-1.0.0-win64.zip -Force
+Compress-Archive -Path $dir -DestinationPath dist\WU-Disk-Monitor-1.1.0-win64.zip -Force
 Get-FileHash dist\*.zip

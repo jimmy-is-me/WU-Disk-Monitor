@@ -11,7 +11,10 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 import core
+import dashboard
+import webbrowser
 
+PREFS = core.HOME / "preferences.json"
 CONFIG = core.HOME / "daily.json"
 TASK = "WU Disk Monitor Daily"
 BLUE = "#006ec9"
@@ -66,7 +69,7 @@ def schedule(settings, hour):
 class Window:
     def __init__(self, win):
         self.win = win
-        win.title("WU Disk Monitor  |  硬碟空間成長監控   v1.0.0")
+        win.title("WU Disk Monitor  |  硬碟空間成長監控   v1.1.0")
         win.geometry("1210x790")
         win.minsize(1050, 700)
         win.configure(bg="white")
@@ -84,9 +87,24 @@ class Window:
         self.folder = ""
         self.sort, self.desc = 2, True
         self.current = self.base = None
+        self.runs = []
+        self.visible = []
+        self.full_paths = {}
+        self.dashboard_data = None
+        self.volumes = []
+        self.tooltip_window = None
+        try:
+            prefs = json.loads(PREFS.read_text(encoding="utf8"))
+        except (OSError, ValueError):
+            prefs = {}
+        if not isinstance(prefs, dict):
+            prefs = {}
+        self.unit = tk.StringVar(value=prefs.get("unit") if prefs.get("unit") in dashboard.UNITS else "MB")
+        self.system = tk.BooleanVar(value=prefs.get("system", True))
+        self.short = tk.BooleanVar(value=prefs.get("short", False))
 
         def line():
-            bar = ttk.Frame(win)
+            bar = ttk.Frame(section)
             bar.pack(fill="x", padx=18, pady=4)
             return bar
 
@@ -107,18 +125,35 @@ class Window:
             obj.pack(side="left")
             return obj
 
+        section = win
         bar = line()
+        assets = Path(__file__).resolve().parent
+        if (assets / "wu.png").exists():
+            self.logo = tk.PhotoImage(file=assets / "wu.png")
+            ttk.Label(bar, image=self.logo).pack(side="left", padx=(0, 8))
+            win.iconphoto(True, self.logo)
+        if core.WIN and (assets / "wu.ico").exists():
+            win.iconbitmap(default=str(assets / "wu.ico"))
         ttk.Label(bar, text="WU Disk Monitor   硬碟空間成長監控",
                   font=("Microsoft JhengHei UI", 16, "bold")).pack(side="left")
-        ttk.Label(bar, text="Powered by WUMETAX", foreground=BLUE).pack(side="right")
+        ttk.Button(bar, text="Powered by WUMETAX",
+                   command=lambda: webbrowser.open("https://wumetax.com/")).pack(side="right")
         roots = [r[0] for r in self.db.execute("SELECT root FROM runs GROUP BY root ORDER BY max(id) DESC")]
         drives = os.listdrives() if core.WIN else []
         bar = line()
-        self.path = field("範圍", roots[0] if roots else "", 54, list(dict.fromkeys(roots+drives)))
+        self.path = field("範圍", roots[0] if roots else (drives[0] if drives else ""), 54, list(dict.fromkeys(roots+drives)))
         button("瀏覽", self.browse)
         button("讀取紀錄", self.history)
-        button("開始掃描", self.start, True)
+        self.path.bind("<<ComboboxSelected>>", lambda e: self.history())
+        button("立即掃描", self.start, True)
         button("取消", self.stop.set)
+        label("單位")
+        unit = self.unit_control = ttk.Combobox(bar, textvariable=self.unit, values=dashboard.UNITS, state="readonly", width=6)
+        unit.pack(side="left")
+        unit.bind("<<ComboboxSelected>>", self.change_view)
+        button("進階設定", self.toggle_settings)
+        self.advanced = ttk.Frame(win)
+        section = self.advanced
         bar = line()
         self.exclude = field("排除（分號）", "", 26)
         self.delay = field("每百筆暫停 ms", "50", 6)
@@ -127,12 +162,54 @@ class Window:
         button("啟用／更新排程", lambda: self.plan(True))
         button("移除排程", lambda: self.plan(False))
         bar = line()
-        self.date = field("日期 YYYY-MM-DD", "", 12)
+        ttk.Checkbutton(bar, text="略過資源回收筒與系統還原資料夾", variable=self.system,
+                        command=self.save_prefs).pack(side="left")
+        label("排除使用分號分隔，每百項暫停可降低 NAS 負載。保存期限依範圍套用。")
+        section = win
+        self.status = ttk.Label(win, foreground=BLUE)
+        self.status.pack(side="bottom", anchor="w", padx=20, pady=6)
+        self.progress = ttk.Progressbar(win, mode="indeterminate")
+        self.progress.pack(side="bottom", fill="x", padx=20)
+        self.tabs = ttk.Notebook(win)
+        self.tabs.pack(fill="both", expand=True, padx=15, pady=5)
+        self.overview, self.growth = ttk.Frame(self.tabs), ttk.Frame(self.tabs)
+        self.tabs.add(self.overview, text="目前使用狀況")
+        self.tabs.add(self.growth, text="成長比較")
+        self.summary = ttk.Label(self.overview, padding=10)
+        self.summary.pack(anchor="w")
+        self.ring = tk.Canvas(self.overview, height=140, bg="white", highlightthickness=0)
+        self.ring.pack(fill="x")
+        self.ring.bind("<Configure>", lambda e: self.render_dashboard())
+        panels = ttk.Frame(self.overview)
+        panels.pack(fill="both", expand=True)
+        self.top_views = []
+        for i, title in enumerate(("同層最大資料夾 Top 20", "最大檔案 Top 20", "副檔名佔比")):
+            panel = ttk.LabelFrame(panels, text=title)
+            panel.grid(row=0, column=i, sticky="nsew", padx=4)
+            panels.columnconfigure(i, weight=1)
+            tree = ttk.Treeview(panel, columns=("label", "size"), show="headings")
+            tree.heading("label", text="名稱")
+            tree.heading("size", text="容量")
+            tree.column("label", width=145)
+            tree.column("size", width=100, anchor="e")
+            scroll = ttk.Scrollbar(panel, command=tree.yview)
+            tree.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            tree.pack(fill="both", expand=True)
+            self.top_views.append(tree)
+        panels.rowconfigure(0, weight=1)
+        section = self.growth
+        bar = line()
+        self.date = field("快照日期", "", 12, [""])
+        self.date.bind("<<ComboboxSelected>>", lambda e: self.history())
         button("篩選", self.history)
         self.combo = field("快照", "", 39, [])
         self.combo.configure(state="readonly")
         self.combo.bind("<<ComboboxSelected>>", self.select)
-        self.compare = field("比較", "", 13, ["上次完整", "當日首筆", "七天前"])
+        self.compare = field("比較", "", 13, ["上次完整", "當日首筆", "一天前", "七天前", "三十天前", "自選 A→B"])
+        self.custom = field("基準 A", "", 23, [])
+        self.custom.configure(state="readonly")
+        self.custom.bind("<<ComboboxSelected>>", self.select)
         self.compare.current(0)
         self.compare.configure(state="readonly")
         self.compare.bind("<<ComboboxSelected>>", self.select)
@@ -143,7 +220,7 @@ class Window:
                              font=("Microsoft JhengHei UI", 11, "bold"))
             card.pack(side="left", expand=True, fill="x", padx=3)
             self.cards.append(card)
-        self.chart = tk.Canvas(win, height=90, bg="white", highlightthickness=0)
+        self.chart = tk.Canvas(section, height=145, bg="white", highlightthickness=0)
         self.chart.pack(fill="x", padx=20)
         self.chart.bind("<Configure>", lambda e: self.draw())
         bar = line()
@@ -151,21 +228,22 @@ class Window:
         self.mode.configure(state="readonly")
         self.mode.current(0)
         self.mode.bind("<<ComboboxSelected>>", lambda e: self.refresh())
+        ttk.Button(bar, text="候選說明", command=lambda: messagebox.showinfo("重複檔候選",
+                   "同大小不代表內容相同。此功能不讀取檔案內容。")).pack(side="left")
         self.query = field("搜尋", "", 21)
         self.query.bind("<Return>", lambda e: self.refresh())
         button("套用", self.refresh)
         button("上一層", self.up)
         button("開啟位置", self.open_location)
-        button("匯出全部 CSV", self.save)
-        self.info = ttk.Label(win)
+        button("匯出 CSV／HTML", self.save)
+        ttk.Checkbutton(bar, text="僅顯示名稱", variable=self.short, command=self.change_view).pack(side="left")
+        self.info = ttk.Label(section)
         self.info.pack(anchor="w", padx=20)
-        self.status = ttk.Label(win, foreground=BLUE)
-        self.status.pack(side="bottom", anchor="w", padx=20, pady=6)
-        frame = ttk.Frame(win)
+        frame = ttk.Frame(section)
         frame.pack(fill="both", expand=True, padx=20)
         self.tree = tree = ttk.Treeview(frame, columns=core.COLS, show="headings")
         for i, col in enumerate(core.COLS):
-            tree.heading(col, text=col, command=lambda i=i: self.order(i))
+            tree.heading(col, text=f"{col.split()[0]}（{self.unit.get()}）" if i in (1,2,3) else col, command=lambda i=i: self.order(i))
             tree.column(col, width=[320,125,120,146,160,140][i], anchor="e" if 1<=i<=3 else "w")
         for orient, side, axis in [("horizontal","bottom","x"), ("vertical","right","y")]:
             scroll = ttk.Scrollbar(frame, orient=orient, command=getattr(tree, axis+"view"))
@@ -173,9 +251,161 @@ class Window:
             tree.configure(**{axis+"scrollcommand":scroll.set})
         tree.pack(fill="both", expand=True)
         tree.bind("<Double-1>", self.enter)
+        tree.bind("<Motion>", self.hover)
+        tree.bind("<Leave>", self.hide_tip)
+        tree.bind("<Button-3>", self.context_menu)
+        tree.tag_configure("growth", foreground="#a82528")
+        tree.tag_configure("reduction", foreground="#176449")
         win.protocol("WM_DELETE_WINDOW", self.close)
         win.after(80, self.poll)
         self.history()
+        threading.Thread(target=lambda: self.queue.put(("volumes", dashboard.drive_capacities())),
+                         daemon=True).start()
+
+    def save_prefs(self):
+        tmp = PREFS.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(dict(unit=self.unit.get(), system=self.system.get(),
+                                           short=self.short.get())), encoding="utf8")
+            tmp.replace(PREFS)
+        except OSError as exc:
+            messagebox.showerror("無法儲存偏好", str(exc))
+
+    def change_view(self, event=None):
+        self.save_prefs()
+        self.render_dashboard()
+        for i in (1, 2, 3):
+            label = core.COLS[i].split()[0]
+            self.tree.heading(core.COLS[i], text=f"{label}（{self.unit.get()}）")
+        if not self.busy:
+            folder = self.folder
+            self.select(folder=folder)
+
+    def toggle_settings(self):
+        if self.advanced.winfo_ismapped():
+            self.advanced.pack_forget()
+        else:
+            self.advanced.pack(fill="x", before=self.tabs)
+
+    def offer_daily(self):
+        if not CONFIG.exists() and messagebox.askyesno("每日快照",
+                                                        "首次掃描已完成。啟用每日 09:00 快照？"):
+            self.plan(True)
+
+    def render_dashboard(self):
+        for tree in self.top_views:
+            tree.delete(*tree.get_children())
+        self.ring.delete("all")
+        if not self.current or not self.dashboard_data or self.dashboard_data[0] != self.current["id"]:
+            self.summary.config(text="選擇要查看的磁碟或資料夾，按「立即掃描」。掃描完成後會自動保存快照。")
+            self.draw_volumes(20)
+            return
+        run = self.current
+        total, used = run["total"], run["used"]
+        note = f'{run["root"]}   ｜   {stamp(run)}   ｜   {run["status"]}'
+        forecast = dashboard.runway(self.runs, run)
+        if forecast is not None:
+            note += f"   ｜   照目前速率約 {forecast:,.1f} 天用完"
+        if run["status"] != "完整":
+            note += "   ｜   以下僅列已掃描內容"
+        self.summary.config(text=note)
+        def fmt(n):
+            return dashboard.size_text(n, self.unit.get())
+        if total and used is not None:
+            extent = used / total * 360
+            self.ring.create_oval(21, 12, 136, 127, fill="#d9eaf9", outline="")
+            if extent >= 360:
+                self.ring.create_oval(21, 12, 136, 127, fill=BLUE, outline="")
+            elif extent > 0:
+                self.ring.create_arc(21, 12, 136, 127, start=90, extent=-extent,
+                                     fill=BLUE, outline="")
+            self.ring.create_oval(39, 30, 118, 109, fill="white", outline="")
+            self.ring.create_text(79, 70, text=f"{used/total:.0%}", fill=INK)
+            self.ring.create_text(152, 45, anchor="w", fill=INK,
+                                  text=f"已用 {fmt(used)}   剩餘 {fmt(total-used)}")
+            if used / total > .90:
+                self.ring.create_text(152, 78, anchor="w", fill="#a82528", text="磁碟剩餘空間低於 10%")
+        else:
+            self.ring.create_text(20, 22, anchor="w", text="此範圍無容量資料。")
+        self.draw_volumes(425)
+        tops, extensions, _ = self.dashboard_data[1]
+        for tree, rows in zip(self.top_views, tops):
+            for path, size in rows:
+                tree.insert("", "end", values=(path, fmt(size)))
+        denominator = sum(size for _, size in extensions)
+        for ext, size in extensions[:20]:
+            share = f" · {size/denominator:.1%}" if denominator else ""
+            self.top_views[2].insert("", "end", values=(ext, fmt(size) + share))
+
+    def draw_volumes(self, start):
+        c = self.ring
+        width = max(c.winfo_width(), 1)
+        if self.volumes and width > start + 120:
+            c.create_text(start, 15, text="本機磁碟容量", anchor="w", fill=INK)
+        for index, (root, usage) in enumerate(self.volumes):
+            x = start + index * 112
+            if x + 108 > width:
+                c.create_text(width-8, 16, text="…", anchor="e", fill=INK)
+                break
+            if not usage.total:
+                continue
+            share = usage.used / usage.total
+            c.create_oval(x, 30, x+57, 87, fill=BLUE if share >= 1 else "#d9eaf9", outline="")
+            if 0 < share < 1:
+                c.create_arc(x, 30, x+57, 87, start=90, extent=-360*share, fill=BLUE, outline="")
+            c.create_oval(x+8, 38, x+49, 79, fill="white", outline="")
+            c.create_text(x+28, 59, text=root, fill=INK)
+            free = dashboard.size_text(usage.free, self.unit.get())
+            c.create_text(x, 100, text=f"已用 {share:.0%}", anchor="w", fill=INK)
+            c.create_text(x, 119, text=free + " 可用", anchor="w", fill=INK)
+
+    def hide_tip(self, event=None):
+        if self.tooltip_window:
+            self.tooltip_window.destroy()
+            self.tooltip_window = None
+        self.tip_path = None
+
+    def hover(self, event):
+        row = self.tree.identify_row(event.y)
+        path = self.full_paths.get(row) if self.tree.identify_column(event.x) == "#1" else None
+        if path == getattr(self, "tip_path", None):
+            return
+        self.hide_tip()
+        if path:
+            self.tip_path = path
+            self.tooltip_window = tip = tk.Toplevel(self.win)
+            tip.overrideredirect(True)
+            tip.geometry(f"+{event.x_root+14}+{max(0,event.y_root-32)}")
+            ttk.Label(tip, text=os.path.join(self.current["root"], path),
+                      wraplength=800, padding=5, relief="solid").pack()
+
+    def context_menu(self, event):
+        item = self.tree.identify_row(event.y)
+        rel = self.full_paths.get(item)
+        if not rel or self.busy:
+            return
+        self.tree.selection_set(item)
+        menu = tk.Menu(self.win, tearoff=False)
+        menu.add_command(label="開啟位置", command=self.open_location)
+
+        def copy():
+            self.win.clipboard_clear()
+            self.win.clipboard_append(os.path.join(self.current["root"], rel))
+
+        def exclude():
+            if ";" in rel:
+                messagebox.showinfo("無法加入排除", "路徑含有分號。請在進階設定使用萬用字元。")
+                return
+            literal = "".join({"[": "[[]", "*": "[*]", "?": "[?]"}.get(c, c) for c in rel)
+            if self.exclude.get():
+                self.exclude.insert("end", ";")
+            self.exclude.insert("end", literal)
+            if not self.advanced.winfo_ismapped():
+                self.toggle_settings()
+
+        menu.add_command(label="複製完整路徑", command=copy)
+        menu.add_command(label="加入本次排除規則", command=exclude)
+        menu.tk_popup(event.x_root, event.y_root)
 
     def close(self):
         if self.busy:
@@ -194,7 +424,7 @@ class Window:
             self.history()
 
     def settings(self):
-        return dict(root=core.normalize(self.path.get()), exclude=self.exclude.get(),
+        return dict(root=core.normalize(self.path.get()), exclude=";".join(filter(None, (self.exclude.get(), dashboard.SYSTEM if self.system.get() else ""))),
                     delay=int(self.delay.get()), days=int(self.days.get()))
 
     def confirm(self, title):
@@ -221,7 +451,7 @@ class Window:
     def work(self, action, callback):
         if self.busy:
             return
-        for control in (self.mode, self.combo, self.compare, self.path, self.query):
+        for control in (self.mode, self.combo, self.compare, self.path, self.query, self.unit_control, self.custom):
             control.state(["disabled"])
         self.busy = True
         self.stop.clear()
@@ -239,11 +469,16 @@ class Window:
         self.win.after(80, self.poll)
         while not self.queue.empty():
             cb, result = self.queue.get()
+            if cb == "volumes":
+                self.volumes = result
+                self.render_dashboard()
+                continue
             if cb == "count":
                 self.status.config(text=f"已查看 {result:,} 筆")
                 continue
             self.busy = False
-            for control in (self.mode, self.combo, self.compare, self.path, self.query):
+            self.progress.stop()
+            for control in (self.mode, self.combo, self.compare, self.path, self.query, self.unit_control, self.custom):
                 control.state(["!disabled"])
             if cb:
                 cb(result)
@@ -256,10 +491,15 @@ class Window:
         try:
             opts = self.confirm("確認掃描範圍")
             if opts:
+                first = not self.db.execute("SELECT 1 FROM runs LIMIT 1").fetchone()
+                self.progress.start(12)
+
                 def done(_):
                     self.path.set(opts["root"])
                     self.date.delete(0, "end")
                     self.history()
+                    if first and self.current and self.current["status"] == "完整" and core.WIN and getattr(sys, "frozen", False):
+                        self.win.after(100, self.offer_daily)
                 self.work(lambda: core.scan(**opts, stop=self.stop,
                           progress=lambda n: self.queue.put(("count", n))), done)
         except Exception as exc:
@@ -274,7 +514,18 @@ class Window:
             self.status.config(text=str(exc))
             return
         self.runs = list(self.db.execute("SELECT * FROM runs WHERE root=? ORDER BY stamp DESC", (root,)))
-        self.visible = [r for r in self.runs if stamp(r).startswith(self.date.get().strip())]
+        date = self.date.get().strip()
+        if date:
+            try:
+                if dt.date.fromisoformat(date).isoformat() != date:
+                    raise ValueError
+            except ValueError:
+                self.status.config(text="請輸入 YYYY-MM-DD，或從快照日期選擇。")
+                return
+        self.date.configure(values=[""] + list(dict.fromkeys(stamp(r)[:10] for r in self.runs)))
+        self.custom.configure(values=[f'{stamp(r)} #{r["id"]}' for r in self.runs])
+        self.custom.set("")
+        self.visible = [r for r in self.runs if stamp(r).startswith(date)]
         self.combo.configure(values=[f'{stamp(r)}  {r["status"]}  #{r["id"]}' for r in self.visible])
         if self.visible:
             self.combo.current(0)
@@ -282,24 +533,40 @@ class Window:
             self.combo.set("")
         self.select()
 
-    def select(self, event=None):
+    def select(self, event=None, folder=""):
         if self.busy:
             return
-        self.folder = ""
+        self.folder = folder
         self.current = r = self.visible[self.combo.current()] if self.visible else None
         bases = core.baselines(self.runs, r) if r else [None]*3
-        self.base = bases[[1,0,2][self.compare.current()]]
-        values = [amount(r["used"])+" / "+amount(r["total"]), amount(r["size"])] if r else ["—"]*2
-        values += [amount(r["size"]-b["size"]) if b else "—" for b in bases]
+        choice = self.compare.current()
+        self.base = bases[[1, 0, 1, 2, 1, 1][choice]]
+        if r and choice in (2, 4):
+            day = dt.date.fromtimestamp(r["stamp"]) - dt.timedelta(days=1 if choice == 2 else 30)
+            self.base = next((entry for entry in self.runs if dashboard.comparable(entry, r)
+                              and dt.date.fromtimestamp(entry["stamp"]) == day), None)
+        if r and choice == 5:
+            selected = self.custom.current()
+            candidate = self.runs[selected] if selected >= 0 else None
+            self.base = candidate if dashboard.comparable(candidate, r) else None
+        fmt = lambda value: dashboard.size_text(value, self.unit.get())
+        values = [
+            (fmt(r["used"]) + " / " + fmt(r["total"])) if r and r["total"] else "掃描後顯示",
+            (fmt(r["size"]) or "範圍未完整") if r else "請先掃描",
+        ]
+        values += [dashboard.size_text(r["size"] - base["size"], self.unit.get(), True)
+                   if base else "需可比快照" for base in bases]
         for card, title, value in zip(self.cards, ["已用 / 總容量","範圍邏輯量","當日成長","較上次","近 7 天"], values):
             card.config(text=title+"\n"+value)
         self.draw()
+        self.render_dashboard()
         self.refresh()
 
     def draw(self):
         c = self.chart
         c.delete("all")
         if not self.current:
+            c.create_text(15, 30, anchor="w", text="完成掃描後顯示容量趨勢。")
             return
         rows = [r for r in self.visible if r["stamp"] <= self.current["stamp"] and
                 r["rules"] == self.current["rules"] and r["device"] == self.current["device"]][:60][::-1]
@@ -317,7 +584,28 @@ class Window:
                     c.create_line(*prev,x,y,fill=color,width=2)
                 c.create_oval(x-2,y-2,x+2,y+2,fill=color,outline="")
                 prev = x,y
+        if not rows:
+            return
         c.create_text(80,80,anchor="w",text=stamp(rows[0])+"   →   "+stamp(rows[-1])+"   依快照順序")
+        daily = {}
+        for entry in rows:
+            daily[stamp(entry)[:10]] = entry
+        changes = []
+        for day, entry in daily.items():
+            previous_day = (dt.date.fromisoformat(day) - dt.timedelta(days=1)).isoformat()
+            before = daily.get(previous_day)
+            if dashboard.comparable(before, entry):
+                changes.append(entry["size"] - before["size"])
+        c.create_text(6,115,anchor="w",text="每日成長",fill=INK)
+        if changes:
+            scale = max(1, max(map(abs, changes)))
+            for i, value in enumerate(changes):
+                x = 82 + i * min(30, (c.winfo_width()-90)/len(changes))
+                y = 117 - 22 * value / scale
+                c.create_rectangle(x, min(y,117), x+8, max(y,117),
+                                   fill="#a82528" if value>0 else "#176449", outline="")
+        else:
+            c.create_text(82,115,anchor="w",text="需要連續兩天的完整可比快照",fill=INK)
 
     def refresh(self, output=None):
         if self.busy:
@@ -325,13 +613,17 @@ class Window:
         if not output:
             self.tree.delete(*self.tree.get_children())
         if not self.current:
-            self.status.config(text="尚未掃描或無符合日期的紀錄")
+            self.dashboard_data = None
+            self.render_dashboard()
+            self.status.config(text="選擇磁碟或資料夾後，按「立即掃描」。")
             self.info.config(text="")
             return
         mode = self.mode.current()
         if mode != 1:
             self.folder = ""
         args = self.current,self.base,mode,self.folder,self.query.get(),self.sort,self.desc
+        unit = self.unit.get()
+        need_dashboard = self.dashboard_data is None or self.dashboard_data[0] != self.current["id"]
         self.info.config(text=os.path.join(self.current["root"], self.folder)+"   ｜   "+
             ("基準 "+stamp(self.base) if self.base else "無可比基準")+"   ｜   雙擊資料夾深入")
         def fetch():
@@ -339,9 +631,12 @@ class Window:
             try:
                 rows = core.report(db,*args,limit=-1 if output else 1001)
                 if output:
-                    core.export(output, rows)
+                    if output.lower().endswith(".html"):
+                        dashboard.write_html(output, rows, unit, f'{args[0]["root"]} ｜ {stamp(args[0])}')
+                    else:
+                        core.export(output, rows, unit)
                 else:
-                    return list(rows)
+                    return list(rows), dashboard.current_usage(db, args[0]["id"]) if need_dashboard else None
             finally:
                 db.close()
 
@@ -349,11 +644,20 @@ class Window:
             if output:
                 self.status.config(text="已匯出 "+output)
                 return
+            rows, overview = rows
+            if overview is not None:
+                self.dashboard_data = self.current["id"], overview
+            self.render_dashboard()
+            self.full_paths.clear()
             for row in rows[:1000]:
-                self.tree.insert("", "end", values=[f"{v:,}" if isinstance(v,int) else
-                                                     v if v is not None else "—" for v in row])
-            self.status.config(text=("僅顯示前 1,000 筆" if len(rows)>1000 else f"{len(rows)} 筆")
-                               +"   ｜   同大小不代表內容相同   ｜   部分掃描僅列已知資料")
+                path = os.path.basename(row[0]) if self.short.get() else row[0]
+                values = [path] + [dashboard.size_text(row[i], unit, i == 2) for i in (1, 2, 3)] + list(row[4:])
+                tag = "growth" if (row[2] or 0) > 0 else "reduction" if (row[2] or 0) < 0 else ""
+                item = self.tree.insert("", "end", values=values, tags=(tag,))
+                self.full_paths[item] = row[0]
+            skipped = self.dashboard_data[1][2]
+            count = "僅顯示前 1,000 筆" if len(rows) > 1000 else f"{len(rows)} 筆"
+            self.status.config(text=f'{self.current["status"]}  ｜  {count}  ｜  略過 {skipped:,} 項')
         self.work(fetch, display)
 
     def order(self, i):
@@ -365,7 +669,7 @@ class Window:
 
     def selected(self):
         if self.tree.selection():
-            return self.tree.set(self.tree.selection()[0], core.COLS[0])
+            return self.full_paths.get(self.tree.selection()[0])
 
     def enter(self, event):
         path = self.selected()
@@ -390,7 +694,8 @@ class Window:
 
     def save(self):
         if self.current and not self.busy:
-            name = filedialog.asksaveasfilename(defaultextension=".csv")
+            name = filedialog.asksaveasfilename(defaultextension=".csv",
+                                                  filetypes=[("CSV", "*.csv"), ("HTML", "*.html")])
             if name:
                 self.refresh(name)
 

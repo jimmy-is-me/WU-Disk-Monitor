@@ -244,10 +244,12 @@ def report(db, current, prior, mode=0, folder="", query="", sort=2, desc=True, l
                                 cut=current["stamp"] - 365 * 86400))
 
 
-def export(path, rows):
+def export(path, rows, unit=None):
+    from dashboard import size_text
     with open(path, "x", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
-        writer.writerow(COLS)
+        writer.writerow(COLS + [f'{COLS[i].split()[0]}（{unit}）' for i in (1, 2, 3)] if unit else COLS)
         for row in rows:
+            extra = [size_text(row[i], unit, signed=i == 2) for i in (1, 2, 3)] if unit else []
             writer.writerow(["'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@"))
-                             else v for v in row])
+                             else v for v in (*row, *extra)])
