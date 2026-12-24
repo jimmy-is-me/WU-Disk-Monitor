@@ -1,0 +1,57 @@
+name: Publish v1.4.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-v1.4.0.yml']
+  workflow_dispatch:
+concurrency:
+  group: release-v1.4.0
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v1.4.0
+      ZIP: WU-Disk-Monitor-1.4.0-win64.zip
+    steps:
+      - name: Download the tested Windows build
+        run: gh run download 51523071408 --name WU-Disk-Monitor-1.4.0-win64
+      - name: Download synthetic previews
+        run: gh run download 51523071408 --name Dashboard-visual-check --dir preview
+      - name: Publish the tested Windows ZIP
+        run: |
+          printf '%s  %s\n' '9c26774baa22d569c6ad422ef5889cad8179ba73015428406cc77a74007ec38e' "$ZIP" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$ZIP"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo 'Release already exists. Verify its public assets in the next step.'
+            exit 0
+          fi
+          cat > release-notes.md <<'EOF'
+          WU File Organizer 智慧整理可依修改年月及檔案類型分類下載、桌面、圖片或自選資料夾，支援批次改名及復原。只整理第一層，請先預覽、勾選和確認。磁碟掃描與排程維持唯讀。
+
+          新增側欄、淺深色橘色重點與可點選的資料夾空間分布圖。隨附畫面使用範例資料。
+
+          [Windows 測試與淺色／深色預覽](https://github.com/jimmy-is-me/WU-Disk-Monitor/actions/runs/51523071408)
+
+          下載 Windows x64 免安裝 ZIP，解壓縮後執行 `WUDiskMonitor.exe`，請保留 `_internal` 資料夾。EXE 未簽章。
+          EOF
+          gh release create "$TAG" "$ZIP" SHA256SUMS.txt preview/*.png --target "fa5553b95e1bc9aa52fa7f8fb75cfc8c725c644c" --title "WU Disk Monitor v1.4.0" --notes-file release-notes.md --draft
+          gh release edit "$TAG" --draft=false --latest
+      - name: Verify public downloads
+        run: |
+          mkdir verified
+          cd verified
+          root="https://github.com/$GH_REPO/releases/download/$TAG"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$root/$ZIP" -o "$ZIP"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$root/SHA256SUMS.txt" -o SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$ZIP"
