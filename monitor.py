@@ -14,6 +14,7 @@ from tkinter import ttk, filedialog, messagebox
 import alerts
 import appearance
 import workspace_view
+import organizer_ui
 import core
 import dashboard
 import webbrowser
@@ -75,7 +76,7 @@ def schedule(settings, hour):
 class Window:
     def __init__(self, win):
         self.win = win
-        win.title("WU Disk Monitor  |  硬碟空間成長監控   v1.3.0")
+        win.title("WU Disk Monitor  |  硬碟空間成長監控   v1.4.0")
         win.geometry("1210x790")
         win.minsize(1050, 700)
         self.style = ttk.Style(win)
@@ -159,6 +160,7 @@ class Window:
         roots = [r[0] for r in self.db.execute("SELECT root FROM runs GROUP BY root ORDER BY max(id) DESC")]
         drives = os.listdrives() if core.WIN else []
         bar = line()
+        self.scan_bar = bar
         self.path = field("範圍", roots[0] if roots else (drives[0] if drives else ""), 36, list(dict.fromkeys(roots+drives)))
         button("瀏覽", self.browse, icon="folder")
         button("讀取紀錄", self.history, icon="file")
@@ -190,12 +192,32 @@ class Window:
         self.status = ttk.Label(win, style="Status.TLabel")
         self.status.pack(side="bottom", anchor="w", padx=20, pady=6)
         self.progress = ttk.Progressbar(win, mode="indeterminate")
-        self.tabs = ttk.Notebook(win)
-        self.tabs.pack(fill="both", expand=True, padx=15, pady=5)
+        self.body = ttk.Frame(win)
+        self.body.pack(fill="both", expand=True, padx=12, pady=6)
+        self.rail = ttk.Frame(self.body, padding=(4, 10, 12, 0))
+        self.rail.pack(side="left", fill="y")
+        self.tabs = ttk.Notebook(self.body, style="Pages.TNotebook")
+        self.tabs.pack(fill="both", expand=True)
         self.overview, self.growth, self.details = (ttk.Frame(self.tabs) for _ in range(3))
         self.tabs.add(self.overview, text="使用總覽")
         self.tabs.add(self.growth, text="成長比較")
         self.tabs.add(self.details, text="掃描排行")
+        self.organizer = organizer_ui.Organizer(self.tabs, self)
+        self.tabs.add(self.organizer, text="智慧整理")
+        self.nav = {}
+        for page, title, icon in ((self.overview, "使用總覽", "drive"),
+                                  (self.details, "掃描排行", "layers"),
+                                  (self.growth, "成長比較", "trend"),
+                                  (self.organizer, "智慧整理", "folder")):
+            if page in (self.overview, self.organizer):
+                heading = "磁碟分析" if page == self.overview else "檔案工具"
+                ttk.Label(self.rail, text=heading, style="Status.TLabel").pack(anchor="w", padx=10, pady=(15,6))
+            control = ttk.Button(self.rail, text="  "+title, style="Nav.TButton",
+                                 command=lambda selected=page: self.tabs.select(selected))
+            control.pack(fill="x", pady=2)
+            self.nav[page] = control
+            self.icon_controls.append((control, icon, False))
+        self.tabs.bind("<<NotebookTabChanged>>", self.sync_page)
         self.ring = tk.Canvas(self.overview, bg=self.palette.background, highlightthickness=0,
                               yscrollincrement=24)
         scroll = ttk.Scrollbar(self.overview, command=self.ring.yview)
@@ -232,7 +254,7 @@ class Window:
         self.date = field("快照日期", "", 12, [""])
         self.date.bind("<<ComboboxSelected>>", lambda e: self.history())
         button("篩選", self.history)
-        self.combo = field("快照", "", 39, [])
+        self.combo = field("快照", "", 27, [])
         self.combo.configure(state="readonly")
         self.combo.bind("<<ComboboxSelected>>", self.select)
         self.compare = field("比較", "", 13, ["上次完整", "當日首筆", "一天前", "七天前", "三十天前", "自選 A→B"])
@@ -258,9 +280,10 @@ class Window:
         self.mode.bind("<<ComboboxSelected>>", lambda e: self.refresh())
         ttk.Button(bar, text="候選說明", command=lambda: messagebox.showinfo("重複檔候選",
                    "同大小不代表內容相同。此功能不讀取檔案內容。")).pack(side="left")
-        self.query = field("搜尋", "", 21)
+        self.query = field("搜尋", "", 14)
         self.query.bind("<Return>", lambda e: self.refresh())
         button("套用", self.refresh)
+        bar = line()
         button("上一層", self.up)
         button("開啟位置", self.open_location)
         button("匯出 CSV／HTML", self.save)
@@ -289,6 +312,16 @@ class Window:
         self.history()
         threading.Thread(target=lambda: self.queue.put(("volumes", dashboard.drive_capacities())),
                          daemon=True).start()
+
+    def sync_page(self, event=None):
+        active = self.tabs.select()
+        for page, button in self.nav.items():
+            button.configure(style="Active.Nav.TButton" if active == str(page) else "Nav.TButton")
+        if active == str(self.organizer):
+            self.scan_bar.pack_forget()
+            self.advanced.pack_forget()
+        elif not self.scan_bar.winfo_manager():
+            self.scan_bar.pack(fill="x", padx=18, pady=4, before=self.body)
 
     def apply_icons(self):
         self.icons = {}
@@ -352,10 +385,13 @@ class Window:
             self.select(folder=folder)
 
     def toggle_settings(self):
+        if self.tabs.select() == str(self.organizer):
+            self.tabs.select(self.overview)
+            self.sync_page()
         if self.advanced.winfo_ismapped():
             self.advanced.pack_forget()
         else:
-            self.advanced.pack(fill="x", before=self.tabs)
+            self.advanced.pack(fill="x", before=self.body)
 
     def offer_daily(self):
         if not CONFIG.exists() and messagebox.askyesno("每日快照",
@@ -524,6 +560,8 @@ class Window:
             else:
                 message = "已取消掃描 · 沒有寫入未完成的快照" if isinstance(result, core.Cancelled) else "作業失敗 · 請查看下方狀態"
                 self.update_dashboard_status(message)
+                if self.tabs.select() == str(self.organizer):
+                    self.organizer.summary.config(text="作業已中止，請查看下方訊息")
                 self.status.config(text=message if isinstance(result, core.Cancelled) else str(result))
 
     def start(self):
@@ -536,7 +574,7 @@ class Window:
                 self.tabs.select(self.overview)
                 self.scan_started = time.monotonic()
                 self.update_dashboard_status("正在列舉檔案 · 程式可繼續操作，也可按取消")
-                self.progress.pack(side="bottom", fill="x", padx=20, before=self.tabs)
+                self.progress.pack(side="bottom", fill="x", padx=20, before=self.body)
                 self.progress.start(12)
 
                 def done(run_id):
@@ -708,7 +746,7 @@ class Window:
             self.full_paths.clear()
             for i, row in enumerate(rows[:1000]):
                 path = os.path.basename(row[0]) if self.short.get() else row[0]
-                values = [path] + [dashboard.size_text(row[i], unit, i == 2) for i in (1, 2, 3)] + list(row[4:])
+                values = [path] + [dashboard.size_text(row[i], unit, i == 2) for i in (1, 2, 3)] + [v or "" for v in row[4:]]
                 tag = "growth" if (row[2] or 0) > 0 else "reduction" if (row[2] or 0) < 0 else ""
                 item = self.tree.insert("", "end", values=values, tags=tuple(filter(None, (tag, "stripe" if i % 2 else ""))))
                 self.full_paths[item] = row[0]

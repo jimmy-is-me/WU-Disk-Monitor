@@ -63,6 +63,15 @@ def main():
             capture("dashboard-light.png")
             app.toggle_theme()
             capture("dashboard-dark.png")
+            for name in ("旅遊照片.jpg", "年度報告.pdf", "影片剪輯.mp4", "薪資範例.xlsx", "工作筆記.txt"):
+                (root / name).write_bytes(b"demo" * 1000)
+            app.tabs.select(app.organizer)
+            app.organizer.source.set(str(root))
+            app.organizer.preview()
+            capture("organizer-dark.png")
+            app.organizer.toggle_all()
+            app.toggle_theme()
+            capture("organizer-light.png")
         finally:
             app.db.close()
             win.destroy()

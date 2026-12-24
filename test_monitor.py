@@ -207,3 +207,27 @@ class TestSnapshots(unittest.TestCase):
         wait()
         self.assertEqual(app.folder,"test")
         self.assertEqual(len(app.tree.get_children()),1)
+        if core.WIN:
+            page = app.organizer
+            app.nav[page].invoke()
+            win.update()
+            self.assertEqual(app.tabs.select(), str(page))
+            source = self.root / "範例照片.jpg"
+            source.write_bytes(b"demo")
+            page.source.set(str(self.root))
+            page.prefix.set("旅行")
+            page.preview_button.invoke()
+            wait()
+            self.assertEqual(len(page.rows), 1)
+            self.assertTrue(source.exists())
+            target = page.rows[0].target
+            self.assertTrue(target.name.startswith("旅行_"))
+            page.toggle_all()
+            with patch.object(monitor.messagebox, "askokcancel", return_value=True):
+                page.action.invoke()
+                wait()
+                self.assertEqual(target.read_bytes(), b"demo")
+                page.restore.invoke()
+                wait()
+                self.assertEqual(source.read_bytes(), b"demo")
+                self.assertFalse(target.exists())

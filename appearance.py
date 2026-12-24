@@ -19,10 +19,10 @@ class Palette:
 
 
 PALETTES = {
-    "light": Palette("#eee8dd", "#fcfaf4", "#f4f2e9", "#d9ded0", "#242e28",
-                     "#48584d", "#294b39", "#ffffff", "#dce8d8", "#e0e7d9", "#9d3335", "#216246"),
-    "dark": Palette("#1b2520", "#26342c", "#2d3c33", "#435449", "#f4f4ed",
-                    "#c3d0c3", "#aed5b6", "#172b20", "#405747", "#43584a", "#ffa6a4", "#a5dfb7"),
+    "light": Palette("#f5f5f6", "#ffffff", "#f9f9fa", "#e7e6e3", "#222428",
+                     "#595963", "#ab450c", "#ffffff", "#ffe5c7", "#eae7e4", "#9d3335", "#216246"),
+    "dark": Palette("#1c1a19", "#272422", "#2e2b28", "#413d39", "#fffaf4",
+                    "#c6beb6", "#ffad65", "#281603", "#50321e", "#493e34", "#ffa6a4", "#a5dfb7"),
 }
 
 
@@ -32,7 +32,12 @@ def apply(style, palette):
                     foreground=p.ink, bordercolor=p.edge, lightcolor=p.edge, darkcolor=p.edge,
                     fieldbackground=p.panel, selectbackground=p.selected, selectforeground=p.ink,
                     insertcolor=p.ink, arrowcolor=p.muted, focuscolor=p.accent)
-    style.configure("TButton", background=p.panel, padding=(10, 5), borderwidth=1)
+    style.configure("TButton", background=p.panel, padding=(9, 6), borderwidth=0, width=-4)
+    style.layout("Pages.TNotebook.Tab", [])
+    style.configure("Nav.TButton", anchor="w", padding=(12, 12), background=p.background,
+                    font=("Microsoft JhengHei UI", 11, "bold"))
+    style.configure("Active.Nav.TButton", background=p.selected, foreground=p.accent)
+    style.configure("Treeview", rowheight=34)
     style.map("TButton", background=[("active", p.selected)])
     style.configure("Accent.TButton", background=p.accent, foreground=p.on_accent)
     style.map("Accent.TButton", background=[("active", p.ink)])
@@ -50,7 +55,7 @@ def apply(style, palette):
     style.configure("Card.TLabel", background=p.panel, padding=(12, 12),
                     font=("Microsoft JhengHei UI", 11, "bold"))
     style.configure("Status.TLabel", foreground=p.muted)
-    style.configure("Treeview", rowheight=29, fieldbackground=p.panel, background=p.panel)
+    style.configure("Treeview", rowheight=34, fieldbackground=p.panel, background=p.panel)
     style.configure("Treeview.Heading", background=p.selected,
                     font=("Microsoft JhengHei UI", 10, "bold"), padding=(6, 5))
     style.map("Treeview", background=[("selected", p.selected)], foreground=[("selected", p.ink)])
