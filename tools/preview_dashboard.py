@@ -1,4 +1,5 @@
 """Capture the Windows dashboard using synthetic fixtures only."""
+import ctypes
 import os
 from pathlib import Path
 import sys
@@ -55,8 +56,8 @@ def main():
                 raise RuntimeError("Synthetic dashboard did not load")
             win.update()
             time.sleep(.25)
-            x,y = win.winfo_rootx(),win.winfo_rooty()
-            image = ImageGrab.grab(bbox=(x,y,x+win.winfo_width(),y+win.winfo_height()))
+            hwnd = ctypes.windll.user32.GetAncestor(win.winfo_id(), 2)
+            image = ImageGrab.grab(window=hwnd)
             image.save(out / name)
         try:
             capture("dashboard-light.png")

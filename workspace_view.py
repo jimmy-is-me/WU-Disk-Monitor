@@ -78,11 +78,11 @@ class Workspace:
             colors = (blend(p.panel,tint,.48), blend(p.panel,tint,.11))
         else:
             colors = (blend(p.panel,p.selected,.7 if tone == 0 else .32), p.panel)
-        for row in range(1, 19):
-            a, b = 1+(h-2)*(row-1)/18, 1+(h-2)*row/18
+        for a in range(1, h-1, 2):
+            b = min(a+2, h-1)
             corner = max(17-a,b-h+17,0)
             inset = max(1, 17-math.sqrt(max(0,17**2-corner**2)))
-            color = blend(*colors, (row-1)/17)
+            color = blend(*colors, a/h)
             self.c.create_rectangle(x+inset,y+a,x+w-inset,y+b, width=0, fill=color)
 
     def heading(self, x, y, icon, title):
@@ -164,7 +164,11 @@ class Workspace:
             self.text(x,y+132,"總容量 "+self.fmt(total),9,color=p.muted)
         else:
             self.text(x,y+49,"容量資料未取得",19,True)
-        self.text(x,y+h-58,run["root"],9,True,width=w)
+        root = run["root"]
+        limit = max(20, int(w/8))
+        if len(root) > limit:
+            root = root[:12] + "…" + root[-(limit-13):]
+        self.text(x,y+h-58,root,9,True,width=w)
         status = run["status"]
         caption = "範圍邏輯量 "+self.fmt(run["size"]) if run["size"] is not None else "總量須完整掃描後才能確認"
         self.text(x,y+h-22,f"{status}  ·  {caption}",9,color=p.muted,width=w)

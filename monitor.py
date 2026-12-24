@@ -138,6 +138,7 @@ class Window:
 
         section = win
         bar = line()
+        header = bar
         assets = Path(__file__).resolve().parent
         if (assets / "wu.png").exists():
             self.logo = tk.PhotoImage(file=assets / "wu.png")
@@ -158,12 +159,13 @@ class Window:
         roots = [r[0] for r in self.db.execute("SELECT root FROM runs GROUP BY root ORDER BY max(id) DESC")]
         drives = os.listdrives() if core.WIN else []
         bar = line()
-        self.path = field("範圍", roots[0] if roots else (drives[0] if drives else ""), 54, list(dict.fromkeys(roots+drives)))
+        self.path = field("範圍", roots[0] if roots else (drives[0] if drives else ""), 36, list(dict.fromkeys(roots+drives)))
         button("瀏覽", self.browse, icon="folder")
         button("讀取紀錄", self.history, icon="file")
         self.path.bind("<<ComboboxSelected>>", lambda e: self.history())
         button("立即掃描", self.start, True, "scan")
         button("取消", self.stop.set)
+        bar = header
         label("單位")
         unit = self.unit_control = ttk.Combobox(bar, textvariable=self.unit, values=dashboard.UNITS, state="readonly", width=6)
         unit.pack(side="left")
@@ -188,7 +190,6 @@ class Window:
         self.status = ttk.Label(win, style="Status.TLabel")
         self.status.pack(side="bottom", anchor="w", padx=20, pady=6)
         self.progress = ttk.Progressbar(win, mode="indeterminate")
-        self.progress.pack(side="bottom", fill="x", padx=20)
         self.tabs = ttk.Notebook(win)
         self.tabs.pack(fill="both", expand=True, padx=15, pady=5)
         self.overview, self.growth, self.details = (ttk.Frame(self.tabs) for _ in range(3))
@@ -515,6 +516,7 @@ class Window:
                 continue
             self.busy = False
             self.progress.stop()
+            self.progress.pack_forget()
             for control in (self.mode, self.combo, self.compare, self.path, self.query, self.unit_control, self.custom):
                 control.state(["!disabled"])
             if cb:
@@ -534,6 +536,7 @@ class Window:
                 self.tabs.select(self.overview)
                 self.scan_started = time.monotonic()
                 self.update_dashboard_status("正在列舉檔案 · 程式可繼續操作，也可按取消")
+                self.progress.pack(side="bottom", fill="x", padx=20, before=self.tabs)
                 self.progress.start(12)
 
                 def done(run_id):
