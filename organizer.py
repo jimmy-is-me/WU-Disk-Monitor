@@ -121,6 +121,7 @@ def execute(moves, stop=None):
         for move in moves:
             if stop and stop.is_set():
                 break
+            row = None
             try:
                 root = move.source.parent
                 check_folder(root)
@@ -140,6 +141,9 @@ def execute(moves, stop=None):
                     db.execute("UPDATE moves SET state='done' WHERE id=?", (row,))
                 count += 1
             except (OSError, ValueError) as exc:
+                if row is not None:
+                    with db:
+                        db.execute("UPDATE moves SET state='failed' WHERE id=?", (row,))
                 errors.append(f"{move.source.name} · {exc}")
     return count, errors
 

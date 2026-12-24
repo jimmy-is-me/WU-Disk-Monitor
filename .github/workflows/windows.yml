@@ -22,7 +22,7 @@ jobs:
 
       - name: Capture dashboard with synthetic records
         run: |
-          python -m pip install Pillow==11.4.0
+          python -m pip install Pillow==11.3.0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/preview_dashboard.py preview
       - uses: actions/upload-artifact@v4

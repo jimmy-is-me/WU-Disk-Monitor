@@ -207,6 +207,9 @@ class TestSnapshots(unittest.TestCase):
         wait()
         self.assertEqual(app.folder,"test")
         self.assertEqual(len(app.tree.get_children()),1)
+        app.nav[app.map_page].invoke()
+        win.update()
+        self.assertTrue(app.map_page.canvas.find_withtag('folder0'))
         if core.WIN:
             page = app.organizer
             app.nav[page].invoke()

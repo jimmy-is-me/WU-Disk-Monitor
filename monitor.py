@@ -15,6 +15,7 @@ import alerts
 import appearance
 import workspace_view
 import organizer_ui
+import space_map
 import core
 import dashboard
 import webbrowser
@@ -202,10 +203,13 @@ class Window:
         self.tabs.add(self.overview, text="使用總覽")
         self.tabs.add(self.growth, text="成長比較")
         self.tabs.add(self.details, text="掃描排行")
+        self.map_page = space_map.SpaceMap(self.tabs, self)
+        self.tabs.add(self.map_page, text="空間分布")
         self.organizer = organizer_ui.Organizer(self.tabs, self)
         self.tabs.add(self.organizer, text="智慧整理")
         self.nav = {}
         for page, title, icon in ((self.overview, "使用總覽", "drive"),
+                                  (self.map_page, "空間分布", "layers"),
                                   (self.details, "掃描排行", "layers"),
                                   (self.growth, "成長比較", "trend"),
                                   (self.organizer, "智慧整理", "folder")):
@@ -402,6 +406,7 @@ class Window:
         for tree in self.top_views:
             tree.delete(*tree.get_children())
         self.workspace.draw()
+        self.map_page.draw()
         if not self.current or not self.dashboard_data or self.dashboard_data[0] != self.current["id"]:
             self.summary.config(text="完成掃描後，這裡顯示完整 Top 20 與檔案類型。")
             return
