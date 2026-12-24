@@ -1,0 +1,53 @@
+name: Publish v1.3.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-v1.3.0.yml']
+  workflow_dispatch:
+concurrency:
+  group: release-v1.3.0
+permissions:
+  contents: read
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v1.3.0
+      ZIP: WU-Disk-Monitor-1.3.0-win64.zip
+    steps:
+      - name: Download the tested Windows build
+        run: gh run download 51507011555 --name WU-Disk-Monitor-1.3.0-win64
+      - name: Publish the tested Windows ZIP
+        run: |
+          printf '%s  %s\n' '94da1c77fc7b42fdcbfac6b505a30e0080b296602e7dd65574755f05ad609633' "$ZIP" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$ZIP"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo 'Release already exists. Verify its public assets in the next step.'
+            exit 0
+          fi
+          cat > release-notes.md <<'EOF'
+          使用總覽改為四張玻璃風格卡片，呈現磁碟剩餘空間、7／30／90 天趨勢、最大資料夾與檔案、檔案類型分布。增加導覽與操作圖示、掃描數量與耗時、空白狀態說明及獨立 Top 20 排行。既有快照可沿用。
+
+          [Windows 測試與淺色／深色預覽](https://github.com/jimmy-is-me/WU-Disk-Monitor/actions/runs/51507011555)
+
+          下載 Windows x64 免安裝 ZIP，解壓縮後執行 `WUDiskMonitor.exe`，請保留 `_internal` 資料夾。EXE 未簽章。
+          EOF
+          gh release create "$TAG" "$ZIP" SHA256SUMS.txt --target "ec48410adf65849a9d9100e8360f5daba680f902" --title "WU Disk Monitor v1.3.0" --notes-file release-notes.md --draft
+          gh release edit "$TAG" --draft=false --latest
+      - name: Verify public downloads
+        run: |
+          mkdir verified
+          cd verified
+          root="https://github.com/$GH_REPO/releases/download/$TAG"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$root/$ZIP" -o "$ZIP"
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors "$root/SHA256SUMS.txt" -o SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq "$ZIP"
